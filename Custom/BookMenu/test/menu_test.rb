@@ -81,6 +81,12 @@ begin
   $game_map           = Game_Map.new
   $game_player        = Game_Player.new
   $game_party.setup_starting_members
+  # these tests are built around a 4-member party (squad I = 3, squad II = 1):
+  # fill up with the next database actors if the starting party is smaller
+  for i in 1...$data_actors.size
+    break if $game_party.actors.size >= 4
+    $game_party.add_actor(i) if $data_actors[i] != nil and !$game_party.actors.include?($game_actors[i])
+  end
   $game_map.setup($data_system.start_map_id)
   $game_player.moveto($data_system.start_x, $data_system.start_y)
   $game_player.refresh
