@@ -77,6 +77,7 @@ module BattleUI
   RING_W  = 72       # gold ring at the active character's feet
   RING_H  = 16
   BRACKET_LEN  = 16  # corner brackets around targets
+  BRACKET_PULSE = 3   # px the corners move out and back (grow / shrink)
   BRACKET_SIZE = 3
   BRACKET_PAD  = 6
   BAR_Y   = 10       # top bar ("Angreifen · Ziel wählen")
@@ -547,15 +548,16 @@ module BattleUI
     return @pointer
   end
 
-  def self.bracket_bitmap(w, h)
-    b = Bitmap.new(w, h)
-    l = [BRACKET_LEN, w / 3, h / 3].min
+  # One corner of the target brackets (l x l): 0 top left, 1 top right,
+  # 2 bottom left, 3 bottom right
+  def self.bracket_corner(l, corner)
+    b = Bitmap.new(l, l)
     t = BRACKET_SIZE
     c = GOLD_BRIGHT
-    b.fill_rect(0, 0, l, t, c);         b.fill_rect(0, 0, t, l, c)
-    b.fill_rect(w - l, 0, l, t, c);     b.fill_rect(w - t, 0, t, l, c)
-    b.fill_rect(0, h - t, l, t, c);     b.fill_rect(0, h - l, t, l, c)
-    b.fill_rect(w - l, h - t, l, t, c); b.fill_rect(w - t, h - l, t, l, c)
+    x = (corner == 1 or corner == 3) ? l - t : 0
+    y = (corner >= 2) ? l - t : 0
+    b.fill_rect(0, y, l, t, c)
+    b.fill_rect(x, 0, t, l, c)
     return b
   end
 
@@ -909,8 +911,20 @@ module BattleUI
       list.each { |b| BattleUI.slide_hp(b) }
       list.each { |b| update_plate(b) }
       update_active
-      a = 200 + (55 * Math.sin(@t / 8.0)).abs.round
-      @brackets.each { |x| x[1].opacity = a }
+      update_brackets
+    end
+
+    # Target brackets: the corners move out and back (box grows and shrinks)
+    def update_brackets
+      d = ((1 + Math.sin(@t / 6.0)) * BRACKET_PULSE / 2.0).round
+      @brackets.each do |x|
+        r = x[2]
+        l = x[1][0].bitmap.width
+        x[1].each_with_index do |s, i|
+          s.x = (i == 1 or i == 3) ? r[0] + r[2] - l + d : r[0] - d
+          s.y = (i >= 2) ? r[1] + r[3] - l + d : r[1] - d
+        end
+      end
     end
 
     def update_plate(b)
@@ -970,12 +984,16 @@ module BattleUI
       list.each do |b|
         v = BattleUI.visible_rect(b)
         p = BRACKET_PAD
-        s = Sprite.new(@vp)
-        s.bitmap = BattleUI.bracket_bitmap(v[2] + p * 2, v[3] + p * 2)
-        s.x = v[0] - p
-        s.y = v[1] - p
-        @brackets.push([b, s])
+        r = [v[0] - p, v[1] - p, v[2] + p * 2, v[3] + p * 2]
+        l = [BRACKET_LEN, r[2] / 3, r[3] / 3].min
+        corners = (0..3).collect do |i|
+          s = Sprite.new(@vp)
+          s.bitmap = BattleUI.bracket_corner(l, i)
+          s
+        end
+        @brackets.push([b, corners, r])
       end
+      update_brackets
       # area: I / II / III seals next to the enemy plates
       if all
         list.each do |b|
@@ -1031,7 +1049,7 @@ module BattleUI
     end
 
     def clear_targets
-      @brackets.each { |x| x[1].bitmap.dispose; x[1].dispose }
+      @brackets.each { |x| x[1].each { |s| s.bitmap.dispose; s.dispose } }
       @brackets = []
       @info_sprites.each { |s| s.bitmap.dispose; s.dispose }
       @info_sprites = []

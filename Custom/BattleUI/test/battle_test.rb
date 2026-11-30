@@ -134,7 +134,7 @@ def shot(s, file)
   hud = ss.hud
   low = [iv(ss, :@battleback_sprite)] + iv(ss, :@enemy_sprites) + iv(ss, :@actor_sprites) +
         iv(hud, :@plates).values + [iv(hud, :@ring), iv(hud, :@pointer)]
-  high = [iv(hud, :@command), iv(hud, :@bar)] + iv(hud, :@brackets).collect { |x| x[1] } +
+  high = [iv(hud, :@command), iv(hud, :@bar)] + iv(hud, :@brackets).collect { |x| x[1] }.flatten +
          iv(hud, :@info_sprites) + iv(hud, :@seals) + [iv(hud, :@placeholder)]
   canvas = Bitmap.new(640, 480)
   canvas.fill_rect(canvas.rect, Color.new(0, 0, 0))
@@ -322,6 +322,10 @@ begin
   pv = BattleUI.preview(actor, target, :attack, nil)
   log("preview on #{target.name}: KP #{pv['hp']} -> #{pv['after']}, Schaden #{pv['dmg']}, Treffer #{pv['hit']} %, Krit #{pv['crit']} %")
   check("preview = Str - Def / 100 + Luck - Luck / CrtR + Luck", pv["dmg"] == [actor.str - target.pdef, 0].max && pv["hit"] == [100 + actor.luck - target.luck, 100].min && pv["crit"] == (pv["dmg"] > 0 ? actor.crit_chance : 0))
+  xs = []
+  60.times { frame(s); xs.push(iv(hud, :@brackets)[0][1][0].x) }
+  r0 = iv(hud, :@brackets)[0][2]
+  check("target brackets grow and shrink by #{BattleUI::BRACKET_PULSE} px (top-left corner x #{xs.min}..#{xs.max}, box at #{r0[0]})", xs.max == r0[0] && xs.min == r0[0] - BattleUI::BRACKET_PULSE)
   shot(s, "out_02_target.rgb")
   hp0 = target.hp
   key(s, Input::C)
