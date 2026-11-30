@@ -23,18 +23,23 @@
 
 module BattleUI
   #--------------------------------------------------------------------------
-  # * Positions: top-left corner of each KP plate. The battler's visible top
-  #   is PLATE_GAP px below the plate, centred under it.
+  # * Slots: feet (bottom centre of the visible battler) of every fighter.
+  #   Enemy I, II, III = troop order; Party 1, 2, 3 = squad order (leader
+  #   first). Each fighter gets its slot once when the battle starts and
+  #   keeps it (dead enemies leave their slot empty, nobody moves up).
   #--------------------------------------------------------------------------
-  ENEMY_POS = [[140, 120], [24, 186], [160, 272]]
-  ACTOR_POS = [[400, 136], [447, 194], [539, 291], [586, 340]]  # 4th: pet (later)
+  ENEMY_SLOTS = [[180, 288], [82, 354], [200, 440]]
+  PARTY_SLOTS = [[439, 288], [510, 354], [579, 440]]
+  # 4th party slot (pet, later): add a 4th [x, y] above and set MAX_ACTORS 4
   MAX_ENEMIES = 3
   MAX_ACTORS  = 3
+  BATTLER_ZOOM   = 0.7       # size of all battlers in battle
   MIRROR_ENEMIES = true      # enemies face right
   MIRROR_ACTORS  = false     # party battlers already face left
+  KO_OPACITY     = 110       # knocked-out party member: dimmed and grey
   PLATE_W   = 100
   PLATE_H   = 28
-  PLATE_GAP = 32
+  PLATE_GAP = 4              # space between the KP plate and the head
   #--- Command window (top right) -------------------------------------------
   COMMAND_W      = 220
   COMMAND_H      = 110
@@ -57,12 +62,17 @@ module BattleUI
   #--- Sizes ----------------------------------------------------------------
   INFO_W  = 180      # single target preview window
   INFO_H  = 136
-  SMALL_W = 124      # one per enemy (area skills)
-  SMALL_H = 92
+  # area skills: one window per enemy in a column in the middle, row = slot
+  COLUMN_X = 251
+  COLUMN_W = 136
+  COLUMN_H = 98
+  COLUMN_Y = [93, 201, 309]  # rows for Enemy I, II, III
+  ROMAN    = ["I", "II", "III", "IV", "V", "VI"]
+  SEAL_D   = 24              # seal next to an enemy plate (diameter)
   TAIL    = 8        # length of the pointer tail
   GAP     = 12       # space between a preview window and its target
-  RING_W  = 84       # gold ring at the active character's feet
-  RING_H  = 18
+  RING_W  = 72       # gold ring at the active character's feet
+  RING_H  = 16
   BRACKET_LEN  = 16  # corner brackets around targets
   BRACKET_SIZE = 3
   BRACKET_PAD  = 6
@@ -73,10 +83,14 @@ module BattleUI
   REWARD_Y    = 110
   REWARD_STEP = 70
   #--- Fonts (first one installed is used) ----------------------------------
-  HEAD_FONTS = ["IM Fell English SC", "Alegreya SC", "Georgia", "Times New Roman"]
-  BODY_FONTS = ["Alegreya", "Georgia", "Times New Roman"]
+  HEAD_FONTS = ["Almendra", "IM Fell English SC", "Alegreya SC", "Georgia", "Times New Roman"]
+  BODY_FONTS = ["Almendra", "Alegreya", "Georgia", "Times New Roman"]
+  # false: headings are normal writing ("Angreifen"); true: fake small caps
+  # (big first letter, the rest as smaller capitals) for fonts without "SC"
+  FAKE_SMALL_CAPS = false
   SMALL_CAPS = 0.78  # lowercase size for fake small caps (heading fonts without "SC")
   ASCENT     = 0.78
+  SC_KERN    = 2     # px closed between a capital and the small capitals after it
   #--- Colours --------------------------------------------------------------
   def self.rgb(hex, a = 255)
     return Color.new(hex[0, 2].hex, hex[2, 2].hex, hex[4, 2].hex, a)
@@ -172,46 +186,62 @@ module BattleUI
     return b.is_a?(Game_Enemy) ? MIRROR_ENEMIES : MIRROR_ACTORS
   end
 
-  # Plate position of a battler from its slot (nil: not in the battle)
-  def self.slot_pos(b)
-    if b.is_a?(Game_Actor)
-      i = $game_party.actors.index(b)
-      return (i != nil ? ACTOR_POS[i] : nil)
+  # Give every fighter its fixed slot (called once when the battle starts)
+  def self.assign_slots
+    $game_party.actors.each_with_index do |a, i|
+      a.bui_slot = (i < [MAX_ACTORS, PARTY_SLOTS.size].min ? i : nil)
     end
-    i = $game_troop.enemies.index(b)
-    return (i != nil ? ENEMY_POS[i] : nil)
+    $game_troop.enemies.each_with_index do |e, i|
+      e.bui_slot = (i < ENEMY_SLOTS.size ? i : nil)
+    end
   end
 
-  # Sprite x (bitmap centre) so the visible part is centred under the plate
+  # Feet position of a battler's slot (nil: not in the battle)
+  def self.slot_pos(b)
+    i = b.bui_slot
+    return nil if i == nil
+    return (b.is_a?(Game_Actor) ? PARTY_SLOTS[i] : ENEMY_SLOTS[i])
+  end
+
+  # Sprite x (bitmap centre) so the visible part is centred on the slot
   def self.screen_x(b)
     pos = slot_pos(b)
     return nil if pos == nil
     g = graphic(b)
-    off = (g[2] + g[4] / 2.0) - g[0] / 2
+    off = ((g[2] + g[4] / 2.0) - g[0] / 2) * BATTLER_ZOOM
     off = -off if mirror?(b)
-    return (pos[0] + PLATE_W / 2 - off).round
+    return (pos[0] - off).round
   end
 
-  # Sprite y (bitmap bottom) so the visible top is PLATE_GAP below the plate
+  # Sprite y (bitmap bottom) so the visible feet stand on the slot
   def self.screen_y(b)
     pos = slot_pos(b)
     return nil if pos == nil
     g = graphic(b)
-    return pos[1] + PLATE_GAP - g[3] + g[1]
+    return (pos[1] + (g[1] - g[3] - g[5]) * BATTLER_ZOOM).round
   end
 
-  # Visible part on screen: [x, y, w, h]
+  # Visible part on screen (zoomed): [x, y, w, h]
   def self.visible_rect(b)
     g = graphic(b)
-    x0 = b.screen_x - g[0] / 2
-    y0 = b.screen_y - g[1]
-    x = mirror?(b) ? x0 + (g[0] - g[2] - g[4]) : x0 + g[2]
-    return [x, y0 + g[3], g[4], g[5]]
+    z = on? ? BATTLER_ZOOM : 1.0
+    x0 = b.screen_x - (g[0] / 2) * z
+    y0 = b.screen_y - g[1] * z
+    lx = mirror?(b) ? (g[0] - g[2] - g[4]) : g[2]
+    return [(x0 + lx * z).round, (y0 + g[3] * z).round, (g[4] * z).round, (g[5] * z).round]
   end
 
+  # Drawing order: lower feet = in front
+  def self.depth(b)
+    pos = slot_pos(b)
+    return 0 if pos == nil
+    return pos[1] * 4
+  end
+
+  # KP plate: centred PLATE_GAP px above the head
   def self.plate_rect(b)
     v = visible_rect(b)
-    return [v[0] + v[2] / 2 - PLATE_W / 2, v[1] - PLATE_GAP, PLATE_W, PLATE_H]
+    return [v[0] + v[2] / 2 - PLATE_W / 2, v[1] - PLATE_GAP - PLATE_H, PLATE_W, PLATE_H]
   end
 
   #==========================================================================
@@ -309,7 +339,7 @@ module BattleUI
 
   # Small caps as runs [[text, size], ...]
   def self.sc_runs(text, size)
-    return [[text, size]] if real_small_caps?
+    return [[text, size]] if real_small_caps? or !FAKE_SMALL_CAPS
     small = (size * SMALL_CAPS).round
     runs = []
     text.scan(/./mu).each do |ch|
@@ -347,6 +377,10 @@ module BattleUI
     b.font.italic = false
     b.font.color = color
     widths = runs.collect { |r| b.font.size = r[1]; b.text_size(r[0]).width }
+    # text_size leaves a little space after each run: close the gap between runs
+    for i in 0...widths.size - 1
+      widths[i] = [widths[i] - SC_KERN, 1].max
+    end
     total = widths.inject(0) { |t, v| t + v }
     scale = (total > w and total > 0) ? w.to_f / total : 1.0
     tw = total * scale
@@ -549,47 +583,58 @@ module BattleUI
     return b
   end
 
-  # Small preview window (area skills)
-  def self.small_bitmap(target, pv, side, pos)
-    m = TAIL + 2
-    w = SMALL_W
-    h = SMALL_H
-    b = Bitmap.new(w + m * 2 + 3, h + m * 2 + 3)
-    book_panel(b, m, m, w, h, 2, 0)
-    frame(b, m + 3, m + 3, w - 6, h - 6, mix(GOLD, GREEN_BG, 0.35))
-    draw_tail(b, side, pos, m, w, h)
-    x = m
-    y = m
-    # name between two thin gold lines
-    nw = draw_sc(b, x + 8, y + 5, w - 16, 18, target.name, 14, NAME_GOLD, 1)
-    lw = ((w - 16 - nw) / 2.0 - 6).floor
-    if lw > 4
-      b.fill_rect(x + 8, y + 14, lw, 1, GOLD)
-      b.fill_rect(x + w - 8 - lw, y + 14, lw, 1, GOLD)
+  # Red seal with a roman number (slot of an enemy)
+  def self.draw_seal(b, cx, cy, d, text)
+    r = d / 2.0
+    for y in 0...d
+      for x in 0...d
+        dx = x + 0.5 - r
+        dy = y + 0.5 - r
+        q = Math.sqrt(dx * dx + dy * dy)
+        next if q > r
+        c = q > r - 2 ? GOLD : (q > r - 3 ? NAME_GOLD : DARK_RED)
+        b.set_pixel((cx - r).round + x, (cy - r).round + y, c)
+      end
     end
-    # parchment panel
-    px = x + 7; py = y + 25; pw = w - 14; ph = h - 32
-    b.fill_rect(px, py, pw, ph, GOLD)
-    b.fill_rect(px + 1, py + 1, pw - 2, ph - 2, PARCHMENT)
-    draw_sc(b, px + 6, py + 3, 30, 16, TEXT_HP, 12, DARK_TEXT)
-    right = px + pw - 6
+    draw_body(b, (cx - r).round, (cy - r).round, d, d, text, (d * 0.55).round, CREAM, 1)
+  end
+
+  def self.seal_bitmap(text)
+    b = Bitmap.new(SEAL_D + 2, SEAL_D + 2)
+    draw_seal(b, SEAL_D / 2.0 + 1, SEAL_D / 2.0 + 1, SEAL_D, text)
+    return b
+  end
+
+  # Area skill window (column in the middle, one row per enemy slot)
+  def self.column_bitmap(target, pv, slot)
+    w = COLUMN_W
+    h = COLUMN_H
+    b = Bitmap.new(w + 4, h + 4)
+    book_panel(b, 0, 0, w, h)
+    draw_seal(b, 19, 17, 18, ROMAN[slot] || "")
+    draw_sc(b, 33, 6, w - 42, 22, target.name, 15, NAME_GOLD)
+    b.fill_rect(10, 29, w - 20, 1, GOLD)
+    draw_sc(b, 11, 32, 30, 20, TEXT_HP, 13, CREAM)
+    right = w - 11
     a = pv["after"].to_s
-    aw = body_width(b, a, 13, true)
-    draw_body(b, right - aw - 2, py + 2, aw + 2, 18, a, 13, AFTER_DARK, 2, true)
-    arw = 8
-    draw_arrow(b, right - aw - arw - 5, py + 12, arw, DARK_LABEL)
+    aw = body_width(b, a, 15, true)
+    draw_body(b, right - aw - 2, 31, aw + 2, 22, a, 15, LOSS, 2, true)
+    arw = 9
+    draw_arrow(b, right - aw - arw - 5, 43, arw, SUB_TEXT)
     c = pv["hp"].to_s
-    cw = body_width(b, c, 13, true)
-    draw_body(b, right - aw - arw - cw - 10, py + 2, cw + 2, 18, c, 13, DARK_TEXT, 2, true)
-    hp_bar(b, px + 6, py + 21, pw - 12, 6, pv["hp"], pv["after"], pv["maxhp"],
-           mix(RED_TRACK, DARK_TEXT, 0.3), RED_BAR, LOSS)
+    cw = body_width(b, c, 15, true)
+    draw_body(b, right - aw - arw - cw - 11, 31, cw + 2, 22, c, 15, CREAM, 2, true)
+    hp_bar(b, 11, 54, w - 22, 7, pv["hp"], pv["after"], pv["maxhp"], RED_TRACK, RED_BAR, LOSS)
     labels = [TEXT_DAMAGE, TEXT_HIT, TEXT_CRIT]
     values = [pv["dmg"].to_s, pv["hit"].to_s + "%", pv["crit"].to_s + "%"]
-    cw3 = (pw - 8) / 3
+    bw = (w - 22 - 6) / 3
     for i in 0...3
-      cx = px + 4 + i * cw3
-      draw_sc(b, cx, py + 29, cw3, 12, labels[i], 9, DARK_LABEL, 1)
-      draw_body(b, cx, py + 40, cw3, 18, values[i], 14, DARK_TEXT, 1, true)
+      bx = 11 + i * (bw + 3)
+      by = 64
+      fill_round(b, bx, by, bw, 27, GREEN_LINE)
+      b.fill_rect(bx + 1, by + 1, bw - 2, 25, BUTTON)
+      draw_sc(b, bx + 1, by + 1, bw - 2, 11, labels[i], 9, SUB_TEXT, 1)
+      draw_body(b, bx + 1, by + 10, bw - 2, 17, values[i], 14, CREAM, 1, true)
     end
     return b
   end
@@ -771,6 +816,7 @@ module BattleUI
       @bar.visible = false
       @brackets = []
       @info_sprites = []
+      @seals = []
       @targets = []
       @placeholder = nil
       @active_battler = nil
@@ -784,7 +830,7 @@ module BattleUI
     end
 
     def battlers
-      return $game_party.actors[0, ACTOR_POS.size] + $game_troop.enemies
+      return $game_party.actors[0, PARTY_SLOTS.size] + $game_troop.enemies
     end
 
     def dispose
@@ -833,7 +879,7 @@ module BattleUI
       r = BattleUI.plate_rect(b)
       s.x = r[0]
       s.y = r[1]
-      s.z = b.screen_y * 4 + 1
+      s.z = BattleUI.depth(b) + 1
       if b.is_a?(Game_Enemy)
         sp = @ss.battler_sprite(b)
         s.visible = (!b.hidden and sp != nil and sp.visible)
@@ -855,7 +901,7 @@ module BattleUI
       @ring.visible = true
       @ring.x = v[0] + v[2] / 2 - @ring.bitmap.width / 2
       @ring.y = v[1] + v[3] - @ring.bitmap.height / 2 - 3
-      @ring.z = b.screen_y * 4 - 1
+      @ring.z = BattleUI.depth(b) - 1
       @pointer.visible = true
       @pointer.x = v[0] - @pointer.bitmap.width - 4 + (Math.sin(@t / 6.0) * 3).round
       @pointer.y = v[1] + v[3] / 2 - @pointer.bitmap.height / 2
@@ -879,28 +925,54 @@ module BattleUI
         s.y = v[1] - p
         @brackets.push([b, s])
       end
-      return unless kind == :attack or kind == :skill
-      placed = []
+      # area: I / II / III seals next to the enemy plates
+      if all
+        list.each do |b|
+          next unless b.is_a?(Game_Enemy) and b.bui_slot != nil
+          pr = BattleUI.plate_rect(b)
+          s = Sprite.new(@vp)
+          s.bitmap = BattleUI.seal_bitmap(ROMAN[b.bui_slot] || "")
+          s.x = pr[0] - s.bitmap.width + 1
+          s.y = pr[1] + PLATE_H / 2 - s.bitmap.height / 2
+          s.z = 5
+          @seals.push(s)
+        end
+      end
+      if kind == :attack or kind == :skill
+        if all
+          show_column(list, kind, user, obj)
+        else
+          b = list[0]
+          pv = (b != nil) ? BattleUI.preview(user, b, kind, obj) : nil
+          if pv != nil
+            pos = place(b, INFO_W, INFO_H, [], user)
+            s = Sprite.new(@vp)
+            s.bitmap = BattleUI.info_bitmap(b, pv, pos[2], pos[3])
+            s.x = pos[0] - TAIL - 2
+            s.y = pos[1] - TAIL - 2
+            s.z = 10
+            @info_sprites.push(s)
+          end
+        end
+      end
+      update_plates_now
+    end
+
+    # Area skills: one window per enemy in the middle column, row = its slot
+    def show_column(list, kind, user, obj)
       list.each do |b|
+        next unless b.is_a?(Game_Enemy) and b.bui_slot != nil
+        y = COLUMN_Y[b.bui_slot]
+        next if y == nil
         pv = BattleUI.preview(user, b, kind, obj)
         next if pv == nil
-        w = all ? SMALL_W : INFO_W
-        h = all ? SMALL_H : INFO_H
-        pos = place(b, w, h, placed, user)
-        placed.push([pos[0], pos[1], w, h])
-        if all
-          bmp = BattleUI.small_bitmap(b, pv, pos[2], pos[3])
-        else
-          bmp = BattleUI.info_bitmap(b, pv, pos[2], pos[3])
-        end
         s = Sprite.new(@vp)
-        s.bitmap = bmp
-        s.x = pos[0] - TAIL - 2
-        s.y = pos[1] - TAIL - 2
+        s.bitmap = BattleUI.column_bitmap(b, pv, b.bui_slot)
+        s.x = COLUMN_X
+        s.y = y
         s.z = 10
         @info_sprites.push(s)
       end
-      update_plates_now
     end
 
     def update_plates_now
@@ -912,6 +984,8 @@ module BattleUI
       @brackets = []
       @info_sprites.each { |s| s.bitmap.dispose; s.dispose }
       @info_sprites = []
+      @seals.each { |s| s.bitmap.dispose; s.dispose }
+      @seals = []
       @targets = []
       if @bar.bitmap != nil
         @bar.bitmap.dispose
@@ -1012,8 +1086,12 @@ module BattleUI
 end
 
 #==============================================================================
-# ** Battler positions in battle (slots of BattleUI)
+# ** Battler positions in battle (fixed slots of BattleUI)
 #==============================================================================
+class Game_Battler
+  attr_accessor :bui_slot     # slot index for this battle (nil: not fighting)
+end
+
 class Game_Actor
   alias battle_ui_screen_x screen_x
   alias battle_ui_screen_y screen_y
@@ -1027,8 +1105,8 @@ class Game_Actor
     return (v != nil ? v : battle_ui_screen_y)
   end
   def screen_z
-    v = BattleUI.on? ? BattleUI.screen_y(self) : nil
-    return (v != nil ? v * 4 : battle_ui_screen_z)
+    v = BattleUI.on? ? BattleUI.slot_pos(self) : nil
+    return (v != nil ? BattleUI.depth(self) : battle_ui_screen_z)
   end
 end
 
@@ -1045,8 +1123,8 @@ class Game_Enemy
     return (v != nil ? v : battle_ui_screen_y)
   end
   def screen_z
-    v = BattleUI.on? ? BattleUI.screen_y(self) : nil
-    return (v != nil ? v * 4 : battle_ui_screen_z)
+    v = BattleUI.on? ? BattleUI.slot_pos(self) : nil
+    return (v != nil ? BattleUI.depth(self) : battle_ui_screen_z)
   end
 end
 
@@ -1090,8 +1168,29 @@ class Sprite_Battler
   alias battle_ui_update update
   def update
     battle_ui_update
-    return if @battler == nil
-    self.mirror = BattleUI.mirror?(@battler) if BattleUI.on?
+    return if @battler == nil or !BattleUI.on?
+    self.mirror = BattleUI.mirror?(@battler)
+    self.zoom_x = BattleUI::BATTLER_ZOOM
+    self.zoom_y = BattleUI::BATTLER_ZOOM
+    return unless @battler.is_a?(Game_Actor)
+    # knocked out: stays in its slot, dimmed and grey; normal again when revived
+    if @battler.dead? and !@battler.hidden
+      @bui_ko = true
+      self.tone = Tone.new(-40, -40, -40, 255)
+      if self.opacity > BattleUI::KO_OPACITY
+        self.opacity = [self.opacity - 8, BattleUI::KO_OPACITY].max
+      elsif self.opacity < BattleUI::KO_OPACITY
+        self.opacity = BattleUI::KO_OPACITY
+      end
+    elsif @bui_ko
+      @bui_ko = false
+      self.tone = Tone.new(0, 0, 0, 0)
+    end
+  end
+  # Party members do not fade away when they fall (see update)
+  def collapse
+    return if @battler.is_a?(Game_Actor) and BattleUI.on?
+    super
   end
 end
 
@@ -1109,6 +1208,7 @@ class Spriteset_Battle
     @viewport2.z = 101
     @viewport3.z = 200
     @viewport4.z = 5000
+    BattleUI.assign_slots
     @battleback_sprite = Sprite.new(@viewport1)
     @battleback_sprite.z = -100
     @enemy_sprites = []
@@ -1116,7 +1216,7 @@ class Spriteset_Battle
       @enemy_sprites.push(Sprite_Battler.new(@viewport1, enemy))
     end
     @actor_sprites = []
-    BattleUI::ACTOR_POS.size.times do
+    BattleUI::PARTY_SLOTS.size.times do
       @actor_sprites.push(Sprite_Battler.new(@viewport1))
     end
     @weather = RPG::Weather.new(@viewport1)
@@ -1199,6 +1299,29 @@ class Spriteset_Battle
     @viewport1.update
     @viewport2.update
     @viewport4.update
+  end
+end
+
+#==============================================================================
+# ** Old battle windows: hidden from the start, so they don't show during the
+#    battle's opening transition (it runs before start_phase1 hides them)
+#==============================================================================
+class Window_BattleStatus
+  alias battle_ui_initialize initialize
+  def initialize
+    battle_ui_initialize
+    self.visible = false if BattleUI.on?
+  end
+end
+
+class Window_PartyCommand
+  alias battle_ui_initialize initialize
+  def initialize
+    battle_ui_initialize
+    if BattleUI.on?
+      self.visible = false
+      self.active = false
+    end
   end
 end
 

@@ -64,9 +64,14 @@ module StatusBook
   #--------------------------------------------------------------------------
   # * Fonts: first one installed wins
   #--------------------------------------------------------------------------
-  FONTS = ["Alegreya", "Georgia", "Times New Roman"]
-  # Numbers: a font with lining figures (Georgia's digits are old-style)
-  NUMBER_FONTS = ["Alegreya", "Cambria", "Times New Roman"]
+  FONTS = ["Almendra", "Alegreya", "Georgia", "Times New Roman"]
+  # Numbers (Almendra has old-style figures, like the rest of its text)
+  NUMBER_FONTS = ["Almendra", "Alegreya", "Cambria", "Times New Roman"]
+  # Font of everything else: message box, title menu, FE Tactics windows ...
+  DEFAULT_FONTS = ["Almendra", "Arial"]
+  # false: headings are normal writing ("Werte"); true: fake small caps
+  # (big first letter, the rest as smaller capitals: "WERTE")
+  FAKE_SMALL_CAPS = false
   # Vertical position of the baseline inside a text line, per pixel of size.
   ASCENT = 0.80
   #--------------------------------------------------------------------------
@@ -285,6 +290,11 @@ module StatusBook
     def small_caps(x, base, str, big, small, bold, color, max_width = 999)
       chars = str.scan(/./mu)
       return 0 if chars.empty?
+      if !StatusBook::FAKE_SMALL_CAPS
+        font(big, bold, false, color)
+        fit(str, max_width)
+        return text(x, base, str)
+      end
       first = chars[0]
       rest = StatusBook.upcase(chars[1, chars.size - 1].join)
       loop do
@@ -585,6 +595,9 @@ module StatusBook
     end
   end
 end
+
+# Same font for all other text in the game (default windows, messages, ...)
+Font.default_name = StatusBook.first_font(StatusBook::DEFAULT_FONTS)
 
 #==============================================================================
 # ** Scene_Status

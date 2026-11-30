@@ -125,7 +125,7 @@ def shot(s, file)
   low = [iv(ss, :@battleback_sprite)] + iv(ss, :@enemy_sprites) + iv(ss, :@actor_sprites) +
         iv(hud, :@plates).values + [iv(hud, :@ring), iv(hud, :@pointer)]
   high = [iv(hud, :@command), iv(hud, :@bar)] + iv(hud, :@brackets).collect { |x| x[1] } +
-         iv(hud, :@info_sprites) + [iv(hud, :@placeholder)]
+         iv(hud, :@info_sprites) + iv(hud, :@seals) + [iv(hud, :@placeholder)]
   canvas = Bitmap.new(640, 480)
   canvas.fill_rect(canvas.rect, Color.new(0, 0, 0))
   low.compact.sort_by { |x| x.z }.each { |x| draw_sprite(canvas, x) }
@@ -207,7 +207,7 @@ begin
     e.battler_name = x[1]
     e.battler_hue = 0
     e.maxhp = x[2]
-    e.str = 30; e.dex = 10; e.agi = 9; e.int = 10; e.pdef = 8; e.mdef = 6
+    e.str = 1; e.dex = 10; e.agi = 9; e.int = 10; e.pdef = 2; e.mdef = 2
     $data_enemies.push(e)
     cfg["enemies"].delete(e.id)
     made.push(e.id)
@@ -265,12 +265,19 @@ begin
   sp = s.instance_variable_get(:@spriteset)
   e0 = $game_troop.enemies[0]
   check("enemies mirrored, party not", sp.battler_sprite(e0).mirror && !sp.battler_sprite($game_party.actors[0]).mirror)
-  pr = BattleUI.plate_rect($game_party.actors[0])
-  check("plate of party member 1 at 400,136 (#{pr[0]},#{pr[1]})", pr[0] == 400 && pr[1] == 136)
-  pr = BattleUI.plate_rect($game_troop.enemies[1])
-  check("plate of enemy 2 at 24,186 (#{pr[0]},#{pr[1]})", pr[0] == 24 && pr[1] == 186)
-  zs = ($game_party.actors + $game_troop.enemies).collect { |b| [b.screen_y, sp.battler_sprite(b).z] }
-  check("lower battlers drawn in front (z from foot y)", zs.sort == zs.sort_by { |x| x[1] })
+  feet = ($game_party.actors + $game_troop.enemies).collect do |b|
+    v = BattleUI.visible_rect(b)
+    [v[0] + v[2] / 2, v[1] + v[3]]
+  end
+  want_feet = BattleUI::PARTY_SLOTS + BattleUI::ENEMY_SLOTS
+  okf = true
+  feet.each_with_index { |f, i| okf = false if (f[0] - want_feet[i][0]).abs > 1 or (f[1] - want_feet[i][1]).abs > 1 }
+  check("feet on the slots: #{feet.inspect}", okf)
+  check("battlers at 0.7x", sp.battler_sprite(e0).zoom_x == 0.7 && sp.battler_sprite($game_party.actors[0]).zoom_y == 0.7)
+  pr = BattleUI.plate_rect(e0)
+  check("plate 4 px above the head", pr[1] + pr[3] + 4 == BattleUI.visible_rect(e0)[1])
+  zs = ($game_party.actors + $game_troop.enemies).collect { |b| [BattleUI.slot_pos(b)[1], sp.battler_sprite(b).z] }
+  check("lower battlers drawn in front (z from foot y)", zs.all? { |a| zs.all? { |b| a[0] <= b[0] || a[1] > b[1] } })
   check("battleback fills the screen", iv(sp, :@battleback_sprite).bitmap.width * iv(sp, :@battleback_sprite).zoom_x >= 640 && iv(sp, :@battleback_sprite).bitmap.height * iv(sp, :@battleback_sprite).zoom_y >= 480)
   shot(s, "out_01_command.rgb")
 
@@ -325,14 +332,14 @@ begin
   living = $game_troop.enemies.select { |e| e.exist? }
   check("area skill: all living enemies targeted (#{hud.targets.size})", tg != nil && tg.all && hud.targets == living)
   check("top bar '#{tg.title}'", tg.title == "Skill · Ziel: alle Gegner")
-  r = info_rects(hud)
-  check("one small window (124 wide) per enemy", r.size == living.size && r.all? { |x| x[2] == 124 })
-  bad = []
-  r.each_with_index { |a, i| r.each_with_index { |b, j| bad.push([i, j]) if i < j and BattleUI.overlap(a, b) > 0 } }
-  check("small windows do not overlap each other (#{bad.inspect})", bad.empty?)
-  check("small windows are on screen", r.all? { |x| inside?(x) })
-  cover = r.select { |x| $game_party.actors.find { |a| BattleUI.overlap(x, BattleUI.visible_rect(a)) > 0 } }
-  check("small windows do not cover the party", cover.empty?)
+  r = iv(hud, :@info_sprites).collect { |x| [x.x, x.y, x.bitmap.width - 4, x.bitmap.height - 4] }
+  rows = living.collect { |e| [BattleUI::COLUMN_X, BattleUI::COLUMN_Y[e.bui_slot]] }
+  check("one window per enemy in the middle column, row = slot (#{r.collect { |x| [x[0], x[1]] }.inspect})", r.collect { |x| [x[0], x[1]] } == rows)
+  check("column windows are on screen", r.all? { |x| inside?(x) })
+  cover = r.select { |x| ($game_party.actors + living).find { |a| BattleUI.overlap(x, BattleUI.visible_rect(a)) > 0 } }
+  check("column windows do not cover any fighter", cover.empty?)
+  check("I/II/III seals next to the enemy plates (#{iv(hud, :@seals).size})", iv(hud, :@seals).size == living.size)
+  check("gold brackets on every enemy", iv(hud, :@brackets).size == living.size)
   key(s, Input::DOWN)
   check("Down does not change area targets", hud.targets == living)
   pvs = living.collect { |e| BattleUI.preview(actor, e, :skill, sk) }
@@ -370,6 +377,39 @@ begin
   ok = run_until(s, 1500) { $game_temp.battle_turn >= 2 and iv(s, :@phase) == 3 and cw.visible or $game_temp.gameover or iv(s, :@phase) == 5 }
   check("round 2 starts directly with the next turn (turn #{$game_temp.battle_turn}, phase #{iv(s, :@phase)})", ok)
   log("events: " + $events.join(", "))
+
+  #=== 7 fixed slots: dead enemy leaves a gap, KO party member stays ========
+  ok = run_until(s, 1500) { iv(s, :@phase) == 3 and cw.visible }
+  if ok
+    sp = iv(s, :@spriteset)
+    $game_troop.enemies.each { |e| e.hp = e.maxhp }
+    20.times { frame(s) }
+    e1 = $game_troop.enemies[0]; e2 = $game_troop.enemies[1]; e3 = $game_troop.enemies[2]
+    before = [e2, e3].collect { |e| [e.screen_x, e.screen_y, BattleUI.plate_rect(e)] }
+    e1.hp = 0
+    run_until(s, 200) { sp.battler_sprite(e1).opacity == 0 and !sp.effect? }
+    after = [e2, e3].collect { |e| [e.screen_x, e.screen_y, BattleUI.plate_rect(e)] }
+    check("Enemy I dies -> Enemy II and III stay where they were", before == after && e2.bui_slot == 1 && e3.bui_slot == 2)
+    check("Enemy I faded out, its plate too", sp.battler_sprite(e1).opacity == 0 && iv(hud, :@plates)[e1].opacity == 0)
+    key(s, Input::C)
+    check("Angreifen skips the dead Enemy I -> Enemy II", hud.targets == [e2])
+    key(s, Input::DOWN)
+    check("Down -> Enemy III, Down again -> back to II", hud.targets == [e3])
+    key(s, Input::DOWN)
+    check("(wraps to II)", hud.targets == [e2])
+    key(s, Input::B)
+    a = ($game_party.actors - [hud.active_battler])[0]
+    pa = [a.screen_x, a.screen_y, BattleUI.plate_rect(a)]
+    a.hp = 0
+    run_until(s, 80) { sp.battler_sprite(a).opacity == BattleUI::KO_OPACITY }
+    t = sp.battler_sprite(a).tone
+    check("#{a.name} falls: stays in the slot, dimmed (opacity #{sp.battler_sprite(a).opacity}) and grey", [a.screen_x, a.screen_y, BattleUI.plate_rect(a)] == pa && sp.battler_sprite(a).opacity == BattleUI::KO_OPACITY && t.gray == 255)
+    shot(s, "out_05_fixed.rgb")
+    a.hp = a.maxhp
+    run_until(s, 80) { sp.battler_sprite(a).opacity == 255 }
+    t = sp.battler_sprite(a).tone
+    check("revived: same slot, normal look", [a.screen_x, a.screen_y, BattleUI.plate_rect(a)] == pa && sp.battler_sprite(a).opacity == 255 && t.gray == 0)
+  end
   s.bt_close
   $game_temp.in_battle = false
 

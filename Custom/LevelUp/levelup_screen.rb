@@ -271,6 +271,7 @@ module LevelUp
     chars = str.scan(/./mu)
     return 0 if chars.empty?
     p.font(big, bold)
+    return p.width_of(str) if !StatusBook::FAKE_SMALL_CAPS
     w = p.width_of(chars[0])
     p.font(small, bold)
     w += p.width_of(StatusBook.upcase(chars[1, chars.size - 1].join))
