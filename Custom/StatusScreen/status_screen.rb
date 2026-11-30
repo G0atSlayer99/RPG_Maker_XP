@@ -322,6 +322,12 @@ module StatusBook
       a *= color.alpha / 255.0
       o = @b.get_pixel(x, y)
       oa = o.alpha / 255.0
+      # empty pixel: just the colour (mkxp-z returns NaN colour values for
+      # fully transparent pixels, which would turn the result black)
+      if oa <= 0 or o.red != o.red
+        @b.set_pixel(x, y, Color.new(color.red, color.green, color.blue, a * 255))
+        return
+      end
       na = a + oa * (1 - a)
       return if na <= 0
       r = (color.red * a + o.red * oa * (1 - a)) / na

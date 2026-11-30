@@ -124,9 +124,9 @@ module BattleUI
   #==========================================================================
   # * General
   #==========================================================================
-  # Name on plates and windows: enemies with their level ("Soldat Lvl. 1")
+  # Name on plates and windows, with the level ("Soldat Lvl. 1", "Sascha Lvl. 5")
   def self.display_name(b)
-    return b.name unless b.is_a?(Game_Enemy) and b.respond_to?(:level)
+    return b.name unless b.respond_to?(:level)
     return b.name + " Lvl. " + b.level.to_s
   end
 

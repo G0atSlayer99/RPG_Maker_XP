@@ -378,10 +378,10 @@ end
 #==============================================================================
 module FE_Draw
   module_function
-  # Name shown for a unit leader / fighter: enemies with their level
-  # ("Soldat Lvl. 1"), party members as they are
+  # Name shown for a unit leader / fighter, with the level ("Soldat Lvl. 1",
+  # "Sascha Lvl. 5")
   def unit_name(b)
-    return b.name unless b.is_a?(Game_Enemy) and b.respond_to?(:level)
+    return b.name unless b.respond_to?(:level)
     return b.name + " Lvl. " + b.level.to_s
   end
   def team_color(unit)
@@ -1074,12 +1074,11 @@ class Window_FEInfo < Window_Base
     c.font.color = FE_Draw.team_color(@unit)
     c.draw_text(0, 0, 176, 26, FE_Draw.unit_name(b))
     c.font.color = normal_color
-    lv = (b.is_a?(Game_Actor) and b.respond_to?(:level)) ? "Lv " + b.level.to_s + "   " : ""
-    c.draw_text(0, 0, 256, 26, lv + @unit.hp_rate.to_s + "%", 2)
+    c.draw_text(0, 0, 256, 26, @unit.hp_rate.to_s + "%", 2)
     list.each_with_index do |m, i|
       y = 26 * (i + 1)
       c.font.color = m.dead? ? disabled_color : normal_color
-      c.draw_text(0, y, 96, 26, m.name)
+      c.draw_text(0, y, 98, 26, FE_Draw.unit_name(m))
       FE_Draw.draw_bar(c, 100, y + 7, 64, m.hp, m.maxhp, 6)
       if m.maxsp > 0
         FE_Draw.draw_bar(c, 100, y + 14, 64, m.sp, m.maxsp, 4, Color.new(96, 160, 255))
@@ -1124,7 +1123,7 @@ class Window_FEForecast < Window_Base
       u.members.each_with_index do |m, i|
         y = 26 * (i + 1)
         c.font.color = m.dead? ? disabled_color : normal_color
-        c.draw_text(x, y, 84, 26, m.name)
+        c.draw_text(x, y, 86, 26, FE_Draw.unit_name(m))
         c.draw_text(x + 84, y, 72, 26, m.hp.to_s + "/" + m.maxhp.to_s, 2)
       end
     end

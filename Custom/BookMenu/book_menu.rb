@@ -678,6 +678,35 @@ class Scene_Menu
     p.text(SEAL_X, cy + 5, text, 1)
   end
   #--------------------------------------------------------------------------
+  # "Sascha Lvl. 5" centred on cx: name bold, level a bit smaller behind it;
+  # both shrink together if they don't fit into a slot (82 px)
+  def draw_name_level(p, cx, base, actor, color)
+    lv = " Lvl. " + actor.level.to_s
+    big = 13
+    small = 11
+    name = actor.name
+    wn = wl = 0
+    loop do
+      p.font(big, true, false, color)
+      wn = p.width_of(name)
+      p.font(small, false, false, color)
+      wl = p.width_of(lv)
+      break if wn + wl <= 82 or small <= 8
+      big -= 1
+      small -= 1
+    end
+    if wn + wl > 82
+      p.font(big, true, false, color)
+      name = p.fit_text(name, 82 - wl, big)
+      wn = p.width_of(name)
+    end
+    x = cx - (wn + wl) / 2
+    p.font(big, true, false, color)
+    p.text(x, base, name)
+    p.font(small, false, false, color)
+    p.text(x + wn, base, lv)
+  end
+
   def draw_group_row(b, r, y)
     blt_center(b, "seal_red", SEAL_X, y + 50)
     draw_numeral(b, r["n"], y + 50)
@@ -698,9 +727,7 @@ class Scene_Menu
       else
         blt_center(b, "shadow", cx, y + FOOT_Y)
       end
-      p.font(13, true, false, leader ? RED : INK)
-      name = p.fit_text(actor.name, 80, 10)
-      p.text(cx, y + NAME_Y, name, 1)
+      draw_name_level(p, cx, y + NAME_Y, actor, leader ? RED : INK)
       if leader
         p.font(11, false, true, RED)
         p.text(cx, y + NAME_Y + 12, "Anführer", 1)
