@@ -11,6 +11,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import inject_script as inj
 
+def use_rgss_player(game):
+    """Projects that run on mkxp-z keep the RPG Maker player as Game_original.exe.
+    The tests need the RPG Maker player, so the test copy starts that one."""
+    orig = os.path.join(game, 'Game_original.exe')
+    if os.path.exists(orig):
+        os.replace(orig, os.path.join(game, 'Game.exe'))
+
 def png_write(path, w, h, rgb):
     raw = b''.join(b'\x00' + rgb[y * w * 3:(y + 1) * w * 3] for y in range(h))
     def chunk(t, c): return struct.pack('>I', len(c)) + t + c + struct.pack('>I', zlib.crc32(t + c) & 0xffffffff)
@@ -29,6 +36,7 @@ def main():
             if f in ('Data', 'Graphics', 'Audio'): shutil.copytree(s, os.path.join(game, f))
         elif f.lower().endswith(('.exe', '.dll', '.ini', '.rxproj')):
             shutil.copy2(s, game)
+    use_rgss_player(game)
     py = sys.executable
     sd = os.path.dirname(HERE)
     subprocess.check_call([py, '-I', os.path.join(sd, 'inject_script.py'), game, '--no-backup', '--force'])

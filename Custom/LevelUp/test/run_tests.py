@@ -13,7 +13,7 @@ CUSTOM = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(CUSTOM, 'StatusScreen'))
 sys.path.insert(0, os.path.join(CUSTOM, 'StatusScreen', 'test'))
 import inject_script as inj
-from run_tests import png_write
+from run_tests import png_write, use_rgss_player
 
 def main():
     project, work = sys.argv[1], sys.argv[2]
@@ -26,6 +26,7 @@ def main():
             if f in ('Data', 'Graphics', 'Audio'): shutil.copytree(s, os.path.join(game, f))
         elif f.lower().endswith(('.exe', '.dll', '.ini', '.rxproj')):
             shutil.copy2(s, game)
+    use_rgss_player(game)
     py = sys.executable
     tool = os.path.join(CUSTOM, 'StatusScreen', 'inject_script.py')
     subprocess.check_call([py, '-I', tool, game, '--no-backup', '--force'])
