@@ -11,6 +11,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import inject_script as inj
 
+# Tests run silently: no music, no sound effects (put in front of every test script)
+MUTE = b'''module Audio
+  class << self
+    [:bgm_play, :bgs_play, :me_play, :se_play].each { |m| define_method(m) { |*a| } }
+  end
+end
+'''.replace(b'\n', b'\r\n')
+
 def use_rgss_player(game):
     """Projects that run on mkxp-z keep the RPG Maker player as Game_original.exe.
     The tests need the RPG Maker player, so the test copy starts that one."""
@@ -44,6 +52,7 @@ def main():
     path = os.path.join(game, 'Data', 'Scripts.rxdata')
     scripts = inj.load_scripts(path)
     src = open(os.path.join(HERE, test_script), 'rb').read().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+    src = MUTE + src
     for s in scripts:
         if s[1] == b'Main': s[1] = b'RenderCases'; s[2] = zlib.compress(src)
     open(path, 'wb').write(inj.dump_scripts(scripts))

@@ -16,7 +16,7 @@ ROOT = os.path.dirname(CUSTOM)
 sys.path.insert(0, os.path.join(CUSTOM, 'StatusScreen'))
 sys.path.insert(0, os.path.join(CUSTOM, 'StatusScreen', 'test'))
 import inject_script as inj
-from run_tests import png_write, use_rgss_player
+from run_tests import png_write, use_rgss_player, MUTE
 
 SCRIPTS = [  # name, after, file
     ('Attributes', None, os.path.join(ROOT, 'Attributes', 'Attributes.rb')),
@@ -51,6 +51,7 @@ def main():
     path = os.path.join(game, 'Data', 'Scripts.rxdata')
     scripts = inj.load_scripts(path)
     src = open(test, 'rb').read().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+    src = MUTE + src
     for s in scripts:
         if s[1] == b'Main': s[1] = b'Test'; s[2] = zlib.compress(src)
     print('order:', [s[1].decode() for s in scripts][-8:])

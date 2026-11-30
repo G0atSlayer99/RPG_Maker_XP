@@ -13,7 +13,7 @@ CUSTOM = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(CUSTOM, 'StatusScreen'))
 sys.path.insert(0, os.path.join(CUSTOM, 'StatusScreen', 'test'))
 import inject_script as inj
-from run_tests import png_write, use_rgss_player
+from run_tests import png_write, use_rgss_player, MUTE
 
 def main():
     project, work = sys.argv[1], sys.argv[2]
@@ -39,6 +39,7 @@ def main():
     path = os.path.join(game, 'Data', 'Scripts.rxdata')
     scripts = inj.load_scripts(path)
     src = open(os.path.join(HERE, 'menu_test.rb'), 'rb').read().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+    src = MUTE + src
     for s in scripts:
         if s[1] == b'Main': s[1] = b'MenuTest'; s[2] = zlib.compress(src)
     print('order:', [s[1].decode() for s in scripts][-5:])
