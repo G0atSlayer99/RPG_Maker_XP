@@ -281,8 +281,23 @@ begin
   end
   want_feet = BattleUI::PARTY_SLOTS + BattleUI::ENEMY_SLOTS
   okf = true
-  feet.each_with_index { |f, i| okf = false if (f[0] - want_feet[i][0]).abs > 1 or (f[1] - want_feet[i][1]).abs > 1 }
-  check("feet on the slots: #{feet.inspect}", okf)
+  # first and last of each side stand on their slots (index 1 and 4 = middle)
+  feet.each_with_index { |f, i| next if i == 1 or i == 4; okf = false if (f[0] - want_feet[i][0]).abs > 1 or (f[1] - want_feet[i][1]).abs > 1 }
+  check("first and last fighters' feet on their slots: #{feet.inspect}", okf)
+  # middle fighter: body centre (party: x and y, enemies: y) and plate halfway
+  ctr = lambda { |bb| v = BattleUI.visible_rect(bb); [v[0] + v[2] / 2.0, v[1] + v[3] / 2.0] }
+  [[$game_party.actors, false], [$game_troop.enemies, true]].each do |grp|
+    m = grp[0][1]; fa = grp[0][0]; la = grp[0][2]
+    cm = ctr.call(m); c0 = ctr.call(fa); c2 = ctr.call(la)
+    okx = grp[1] ? (feet[grp[1] ? 4 : 1][0] - want_feet[grp[1] ? 4 : 1][0]).abs <= 1 : (cm[0] - (c0[0] + c2[0]) / 2.0).abs <= 1
+    oky = (cm[1] - (c0[1] + c2[1]) / 2.0).abs <= 1
+    check("#{grp[1] ? 'Enemy II' : 'party member 2'} (#{m.name}): body centre #{cm.collect { |q| q.round }.inspect} halfway between #{c0.collect { |q| q.round }.inspect} and #{c2.collect { |q| q.round }.inspect}#{grp[1] ? ' in height, x on its slot' : ''}", okx && oky)
+    pm = BattleUI.plate_rect(m); p0 = BattleUI.plate_rect(fa); p2 = BattleUI.plate_rect(la)
+    head = BattleUI.visible_rect(m)[1]
+    pxo = grp[1] ? true : (pm[0] - (p0[0] + p2[0]) / 2.0).abs <= 1
+    pyo = pm[1] == [((p0[1] + p2[1]) / 2.0).round, head - BattleUI::PLATE_GAP - BattleUI::PLATE_H].min
+    check("#{m.name}'s plate #{pm[0, 2].inspect} halfway between #{p0[0, 2].inspect} and #{p2[0, 2].inspect}, not over the head (#{head})", pxo && pyo && pm[1] + pm[3] + BattleUI::PLATE_GAP <= head)
+  end
   check("battlers at 0.7x", sp.battler_sprite(e0).zoom_x == 0.7 && sp.battler_sprite($game_party.actors[0]).zoom_y == 0.7)
   pr = BattleUI.plate_rect(e0)
   check("plate 4 px above the head", pr[1] + pr[3] + 4 == BattleUI.visible_rect(e0)[1])

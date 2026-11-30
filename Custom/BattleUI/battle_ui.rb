@@ -245,11 +245,49 @@ module BattleUI
     b.bui_slide = nil if s == t
   end
 
-  # Feet position of a battler's slot (nil: not in the battle)
-  def self.slot_pos(b)
+  # Feet position of a battler's slot as in the table (nil: not in the battle)
+  def self.base_slot_pos(b)
     i = b.bui_slot
     return nil if i == nil
     return (b.is_a?(Game_Actor) ? PARTY_SLOTS[i] : ENEMY_SLOTS[i])
+  end
+
+  #--------------------------------------------------------------------------
+  # * Middle fighter (slot 2 of 3): its body sits halfway between the first
+  #   and the last fighter of its side, whatever the sprite sizes. Party:
+  #   body centre halfway in x and y. Enemies: only the height (y); x stays
+  #   on the slot. Only when slots 1 and 3 are both taken.
+  #--------------------------------------------------------------------------
+  def self.side_battler(enemy, slot)
+    list = enemy ? $game_troop.enemies : $game_party.actors
+    return list.find { |x| x.bui_slot == slot }
+  end
+  def self.middle_partners(b)
+    return nil unless b.bui_slot == 1
+    enemy = b.is_a?(Game_Enemy)
+    a = side_battler(enemy, 0)
+    c = side_battler(enemy, 2)
+    return nil if a == nil or c == nil
+    return [a, c]
+  end
+  # Centre of the visible body when standing on its own slot
+  def self.base_center(b)
+    pos = base_slot_pos(b)
+    g = graphic(b)
+    return [pos[0], pos[1] - g[5] * BATTLER_ZOOM / 2.0]
+  end
+
+  # Feet position of a battler (nil: not in the battle)
+  def self.slot_pos(b)
+    pos = base_slot_pos(b)
+    return pos if pos == nil
+    ends = middle_partners(b)
+    return pos if ends == nil
+    ca = base_center(ends[0])
+    cc = base_center(ends[1])
+    cx = b.is_a?(Game_Enemy) ? pos[0] : (ca[0] + cc[0]) / 2.0
+    cy = (ca[1] + cc[1]) / 2.0
+    return [cx.round, (cy + graphic(b)[5] * BATTLER_ZOOM / 2.0).round]
   end
 
   # Sprite x (bitmap centre) so the visible part is centred on the slot
@@ -288,9 +326,20 @@ module BattleUI
   end
 
   # KP plate: centred PLATE_GAP px above the head
+  # (middle fighter: halfway between the plates of the first and the last;
+  #  enemies only in height; never lower than PLATE_GAP above its head)
   def self.plate_rect(b)
     v = visible_rect(b)
-    return [v[0] + v[2] / 2 - PLATE_W / 2, v[1] - PLATE_GAP - PLATE_H, PLATE_W, PLATE_H]
+    x = v[0] + v[2] / 2 - PLATE_W / 2
+    y = v[1] - PLATE_GAP - PLATE_H
+    ends = middle_partners(b)
+    if ends != nil
+      ra = plate_rect(ends[0])
+      rc = plate_rect(ends[1])
+      x = ((ra[0] + rc[0]) / 2.0).round unless b.is_a?(Game_Enemy)
+      y = [((ra[1] + rc[1]) / 2.0).round, y].min
+    end
+    return [x, y, PLATE_W, PLATE_H]
   end
 
   #==========================================================================
