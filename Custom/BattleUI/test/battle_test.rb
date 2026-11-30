@@ -83,7 +83,17 @@ class Scene_Battle
   end
 end
 
+$fc = 0
+$se = []
+class Game_System
+  alias bt_se_play se_play
+  def se_play(se)
+    $se.push([$fc, se.name]) if se != nil
+    bt_se_play(se)
+  end
+end
 def frame(s)
+  $fc += 1
   Graphics.update
   Input.update
   s.update
@@ -409,6 +419,107 @@ begin
     run_until(s, 80) { sp.battler_sprite(a).opacity == 255 }
     t = sp.battler_sprite(a).tone
     check("revived: same slot, normal look", [a.screen_x, a.screen_y, BattleUI.plate_rect(a)] == pa && sp.battler_sprite(a).opacity == 255 && t.gray == 0)
+  end
+
+  #=== 8 KP order: animation first, then number + bar slide together ========
+  # one action chosen directly for the active party member; records per frame
+  # [step, real KP, plate KP, animation running, damage number showing, grey]
+  def bt_act(s, kind, id, target_index, watch, frames = 160)
+    s.instance_eval do
+      a = @active_battler.current_action
+      a.kind = kind
+      a.basic = 0 if kind == 0
+      a.skill_id = id if kind == 1
+      a.target_index = target_index
+      phase3_next_actor
+    end
+    sp = iv(s, :@spriteset)
+    recs = []
+    frames.times do
+      frame(s)
+      w = sp.battler_sprite(watch)
+      recs.push([iv(s, :@phase4_step), watch.hp, BattleUI.shown_hp(watch),
+                 w.instance_variable_get(:@_animation_duration).to_i > 0,
+                 w.instance_variable_get(:@_damage_duration).to_i > 0,
+                 w.tone.gray == 255, $fc])
+    end
+    return recs
+  end
+  # Array#index with a block (Ruby 1.8.1 has none)
+  def bt_index(list)
+    list.each_with_index { |x, i| return i if yield(x) }
+    return nil
+  end
+  # checks shared by damage and heal
+  def bt_order(label, recs, old, new)
+    anim = recs.select { |r| r[3] }
+    check("#{label}: the animation plays (#{anim.size} frames)", anim.size > 0)
+    check("#{label}: real KP changes before the animation ends (so holding matters)", anim.find { |r| r[1] != old } != nil)
+    check("#{label}: plate keeps #{old} KP while the animation plays", anim.all? { |r| r[2] == old })
+    i = bt_index(recs) { |r| r[2] != old }
+    check("#{label}: plate KP starts moving (frame #{i})", i != nil)
+    return if i == nil
+    check("#{label}: ... after the animation, together with the damage number", !recs[i][3] && recs[i][4])
+    j = bt_index(recs) { |r| r[2] == new }
+    vals = recs[i..j].collect { |r| r[2] }.uniq
+    check("#{label}: bar and number slide #{old} -> #{new} in #{j - i + 1} frames over #{vals.size} values", j != nil && j - i + 1 >= 5 && j - i + 1 <= BattleUI::SLIDE_FRAMES + 3 && vals.size >= 4)
+  end
+  ok = run_until(s, 1500) { iv(s, :@phase) == 3 and cw.visible }
+  if ok
+    sp = iv(s, :@spriteset)
+    $game_troop.enemies.each { |e| e.hp = e.maxhp }
+    $game_party.actors.each { |a| a.recover_all }
+    40.times { frame(s) }
+    user = hud.active_battler
+    tgt = $game_troop.enemies.find { |e| e.exist? }
+    def user.str; return 40; end
+    $bt_anim = (1...$data_animations.size).find { |i| $data_animations[i] != nil and $data_animations[i].frame_max >= 8 }
+    log("test animation: #{$bt_anim} #{$data_animations[$bt_anim].name} (#{$data_animations[$bt_anim].frame_max} frames)")
+    def user.animation2_id; return $bt_anim; end
+    old = tgt.hp
+    recs = bt_act(s, 0, 0, tgt.index, tgt)
+    log("attack #{user.name} -> #{tgt.name}: #{old} -> #{tgt.hp}")
+    bt_order("hit", recs, old, tgt.hp)
+    class << user; remove_method :str; remove_method :animation2_id; end
+
+    # heal: an ally at half KP
+    ok = run_until(s, 1500) { iv(s, :@phase) == 3 and cw.visible }
+    user = hud.active_battler
+    ally = ($game_party.actors - [user])[0]
+    ally.hp = ally.maxhp / 3
+    30.times { frame(s) }
+    heal = RPG::Skill.new
+    heal.id = $data_skills.size; heal.name = "Test-Heilung"; heal.scope = 3; heal.occasion = 0
+    heal.power = -60; heal.int_f = 100; heal.hit = 100; heal.sp_cost = 0
+    heal.animation1_id = 0; heal.animation2_id = $bt_anim
+    $data_skills.push(heal)
+    user.learn_skill(heal.id)
+    old = ally.hp
+    recs = bt_act(s, 1, heal.id, $game_party.actors.index(ally), ally)
+    log("heal #{user.name} -> #{ally.name}: #{old} -> #{ally.hp}")
+    bt_order("heal", recs, old, ally.hp)
+
+    # knock-out: the KO look and the defeat sound wait for the empty bar
+    ok = run_until(s, 1500) { iv(s, :@phase) == 3 and cw.visible }
+    user = hud.active_battler
+    ally = ($game_party.actors - [user]).find { |a| !a.dead? }
+    hit = RPG::Skill.new
+    hit.id = $data_skills.size; hit.name = "Test-Hieb"; hit.scope = 3; hit.occasion = 0
+    hit.power = 999; hit.atk_f = 100; hit.str_f = 100; hit.hit = 100; hit.sp_cost = 0
+    hit.animation1_id = 0; hit.animation2_id = $bt_anim
+    $data_skills.push(hit)
+    user.learn_skill(hit.id)
+    old = ally.hp
+    $se.clear
+    recs = bt_act(s, 1, hit.id, $game_party.actors.index(ally), ally)
+    log("KO #{user.name} -> #{ally.name}: #{old} -> #{ally.hp}")
+    check("the blow knocks #{ally.name} out", ally.dead?)
+    bt_order("KO", recs, old, 0)
+    z = bt_index(recs) { |r| r[2] == 0 }
+    grey = bt_index(recs) { |r| r[5] }
+    se = $se.select { |x| x[1] == $data_system.actor_collapse_se.name }
+    check("KO look starts when the bar is empty, not before (grey at #{grey}, empty at #{z})", z != nil && grey != nil && grey >= z && grey <= z + 1)
+    check("defeat sound '#{$data_system.actor_collapse_se.name}' once, when the bar is empty (#{se.collect { |x| x[0] }.inspect}, empty at frame #{z ? recs[z][6] : '-'})", se.size == 1 && z != nil && (se[0][0] - recs[z][6]).abs <= 1)
   end
   s.bt_close
   $game_temp.in_battle = false

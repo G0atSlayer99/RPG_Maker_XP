@@ -37,6 +37,9 @@ module BattleUI
   MIRROR_ENEMIES = true      # enemies face right
   MIRROR_ACTORS  = false     # party battlers already face left
   KO_OPACITY     = 110       # knocked-out party member: dimmed and grey
+  # KP plates keep the old KP until the damage number pops up (after the
+  # animation); then bar and number slide to the new value in this many frames
+  SLIDE_FRAMES   = 20        # 0.5 s at 40 FPS
   PLATE_W   = 100
   PLATE_H   = 28
   PLATE_GAP = 4              # space between the KP plate and the head
@@ -194,6 +197,45 @@ module BattleUI
     $game_troop.enemies.each_with_index do |e, i|
       e.bui_slot = (i < ENEMY_SLOTS.size ? i : nil)
     end
+    ($game_party.actors + $game_troop.enemies).each do |b|
+      b.bui_hold_hp = nil
+      b.bui_shown_hp = nil
+      b.bui_slide = nil
+    end
+  end
+
+  #--------------------------------------------------------------------------
+  # * KP shown on the plates. While an action is shown (animation), a target
+  #   keeps its KP from before the action (bui_hold_hp); when the damage
+  #   number pops up, the shown KP slides to the real value.
+  #--------------------------------------------------------------------------
+  def self.target_hp(b)
+    return b.bui_hold_hp != nil ? b.bui_hold_hp : b.hp
+  end
+  def self.shown_hp(b)
+    return b.bui_shown_hp != nil ? b.bui_shown_hp.round : target_hp(b)
+  end
+  # Plate bar has reached 0 (KO look, collapse and its sound start now)
+  def self.bar_empty?(b)
+    return shown_hp(b) <= 0
+  end
+  # One frame of sliding towards the target KP
+  def self.slide_hp(b)
+    t = target_hp(b)
+    s = b.bui_shown_hp
+    if s == nil
+      b.bui_shown_hp = t.to_f
+      return
+    end
+    return if s == t
+    if b.bui_slide == nil or b.bui_slide[0] != t
+      b.bui_slide = [t, [(t - s).abs / SLIDE_FRAMES.to_f, 0.01].max]
+    end
+    step = b.bui_slide[1]
+    s = (s < t) ? [s + step, t].min : [s - step, t].max
+    s = t if (s - t).abs < 0.001
+    b.bui_shown_hp = s
+    b.bui_slide = nil if s == t
   end
 
   # Feet position of a battler's slot (nil: not in the battle)
@@ -451,11 +493,13 @@ module BattleUI
     b.fill_rect(1, 1, w - 2, h - 2, bright ? border : mix(border, bg, 0.5))
     b.fill_rect(2, 2, w - 4, h - 4, line)
     b.fill_rect(3, 3, w - 6, h - 6, bg)
-    hp = battler.hp.to_s + "/" + battler.maxhp.to_s
+    shown = shown_hp(battler)
+    hp = shown.to_s + "/" + battler.maxhp.to_s
     hw = body_width(b, hp, 11, true)
     draw_body(b, w - 6 - hw - 2, 1, hw + 2, 16, hp, 11, CREAM, 2, true)
     draw_sc(b, 6, 1, w - 16 - hw, 16, battler.name, 12, NAME_GOLD)
-    hp_bar(b, 5, 17, w - 10, 7, battler.hp, battler.hp, battler.maxhp, track, bar)
+    sv = battler.bui_shown_hp || shown
+    hp_bar(b, 5, 17, w - 10, 7, sv, sv, battler.maxhp, track, bar)
   end
 
   def self.ring_bitmap
@@ -856,6 +900,7 @@ module BattleUI
         @plates[b].dispose
         @plates.delete(b)
       end
+      list.each { |b| BattleUI.slide_hp(b) }
       list.each { |b| update_plate(b) }
       update_active
       a = 200 + (55 * Math.sin(@t / 8.0)).abs.round
@@ -871,7 +916,7 @@ module BattleUI
         @plates[b] = s
       end
       bright = (b == @active_battler or @targets.include?(b))
-      key = [b.name, b.hp, b.maxhp, bright]
+      key = [b.name, b.bui_shown_hp, BattleUI.shown_hp(b), b.maxhp, bright]
       if s.instance_variable_get(:@bui_key) != key
         s.instance_variable_set(:@bui_key, key)
         BattleUI.draw_plate(s.bitmap, b, bright)
@@ -886,7 +931,7 @@ module BattleUI
         s.opacity = (sp != nil and b.dead?) ? sp.opacity : 255
       else
         s.visible = true
-        s.opacity = b.dead? ? 150 : 255
+        s.opacity = BattleUI.bar_empty?(b) ? 150 : 255
       end
     end
 
@@ -1090,6 +1135,9 @@ end
 #==============================================================================
 class Game_Battler
   attr_accessor :bui_slot     # slot index for this battle (nil: not fighting)
+  attr_accessor :bui_hold_hp  # KP before the action that is being shown
+  attr_accessor :bui_shown_hp # KP on the plate right now (slides)
+  attr_accessor :bui_slide    # [target KP, KP per frame] while sliding
 end
 
 class Game_Actor
@@ -1167,14 +1215,19 @@ end
 class Sprite_Battler
   alias battle_ui_update update
   def update
-    battle_ui_update
+    if @battler != nil and BattleUI.on?
+      bui_update
+    else
+      battle_ui_update
+    end
     return if @battler == nil or !BattleUI.on?
     self.mirror = BattleUI.mirror?(@battler)
     self.zoom_x = BattleUI::BATTLER_ZOOM
     self.zoom_y = BattleUI::BATTLER_ZOOM
     return unless @battler.is_a?(Game_Actor)
     # knocked out: stays in its slot, dimmed and grey; normal again when revived
-    if @battler.dead? and !@battler.hidden
+    # (both only once the plate's KP bar has slid to 0 / up from 0)
+    if BattleUI.bar_empty?(@battler) and !@battler.hidden
       @bui_ko = true
       self.tone = Tone.new(-40, -40, -40, 255)
       if self.opacity > BattleUI::KO_OPACITY
@@ -1191,6 +1244,83 @@ class Sprite_Battler
   def collapse
     return if @battler.is_a?(Game_Actor) and BattleUI.on?
     super
+  end
+  #--------------------------------------------------------------------------
+  # * RPG Maker's Sprite_Battler#update, with one change: a fallen battler
+  #   collapses (enemy fades out / party member gets the KO look, each with
+  #   its defeat sound) only when its plate bar has reached 0
+  #--------------------------------------------------------------------------
+  def bui_update
+    RPG::Sprite.instance_method(:update).bind(self).call
+    if @battler.battler_name != @battler_name or
+       @battler.battler_hue != @battler_hue
+      @battler_name = @battler.battler_name
+      @battler_hue = @battler.battler_hue
+      self.bitmap = RPG::Cache.battler(@battler_name, @battler_hue)
+      @width = bitmap.width
+      @height = bitmap.height
+      self.ox = @width / 2
+      self.oy = @height
+      self.opacity = 0 if @battler.dead? or @battler.hidden
+    end
+    if @battler.damage == nil and
+       @battler.state_animation_id != @state_animation_id
+      @state_animation_id = @battler.state_animation_id
+      loop_animation($data_animations[@state_animation_id])
+    end
+    if @battler.is_a?(Game_Actor) and @battler_visible
+      if $game_temp.battle_main_phase
+        self.opacity += 3 if self.opacity < 255
+      else
+        self.opacity -= 3 if self.opacity > 207
+      end
+    end
+    if @battler.blink
+      blink_on
+    else
+      blink_off
+    end
+    unless @battler_visible
+      if not @battler.hidden and not @battler.dead? and
+         (@battler.damage == nil or @battler.damage_pop)
+        appear
+        @battler_visible = true
+      end
+    end
+    if @battler_visible
+      if @battler.hidden
+        $game_system.se_play($data_system.escape_se)
+        escape
+        @battler_visible = false
+      end
+      if @battler.white_flash
+        whiten
+        @battler.white_flash = false
+      end
+      if @battler.animation_id != 0
+        animation = $data_animations[@battler.animation_id]
+        animation(animation, @battler.animation_hit)
+        @battler.animation_id = 0
+      end
+      if @battler.damage_pop
+        damage(@battler.damage, @battler.critical)
+        @battler.damage = nil
+        @battler.critical = false
+        @battler.damage_pop = false
+      end
+      if @battler.damage == nil and @battler.dead? and BattleUI.bar_empty?(@battler)
+        if @battler.is_a?(Game_Enemy)
+          $game_system.se_play($data_system.enemy_collapse_se)
+        else
+          $game_system.se_play($data_system.actor_collapse_se)
+        end
+        collapse
+        @battler_visible = false
+      end
+    end
+    self.x = @battler.screen_x
+    self.y = @battler.screen_y
+    self.z = @battler.screen_z
   end
 end
 
@@ -1258,6 +1388,10 @@ class Spriteset_Battle
   def effect?
     for sprite in @enemy_sprites + @actor_sprites
       return true if sprite.effect?
+    end
+    # also wait while a KP bar is still sliding
+    for b in $game_party.actors + $game_troop.enemies
+      return true if b.bui_slide != nil and b.bui_hold_hp == nil
     end
     return false
   end
@@ -1345,6 +1479,34 @@ class Scene_Battle
       extra = now - full
       $game_party.battle_ui_actors = full + extra
     end
+  end
+  #--------------------------------------------------------------------------
+  # * KP order: the action's result is made in step 2, its animations play
+  #   in steps 3-4, the damage numbers pop up in step 5. The plates keep the
+  #   KP from before the action until step 5 (see BattleUI.target_hp).
+  #--------------------------------------------------------------------------
+  def bui_fighters
+    return $game_party.actors + $game_troop.enemies
+  end
+  alias battle_ui_step2 update_phase4_step2
+  def update_phase4_step2
+    before = {}
+    bui_fighters.each { |b| before[b] = b.hp }
+    battle_ui_step2
+    bui_fighters.each do |b|
+      next if before[b] == nil or b.hp == before[b] or b.bui_hold_hp != nil
+      b.bui_hold_hp = before[b]
+    end
+  end
+  alias battle_ui_step5 update_phase4_step5
+  def update_phase4_step5
+    battle_ui_step5
+    bui_fighters.each { |b| b.bui_hold_hp = nil }
+  end
+  alias battle_ui_step6 update_phase4_step6
+  def update_phase4_step6
+    bui_fighters.each { |b| b.bui_hold_hp = nil }
+    battle_ui_step6
   end
   #--------------------------------------------------------------------------
   # * Start: replace the command window, hide the old windows
