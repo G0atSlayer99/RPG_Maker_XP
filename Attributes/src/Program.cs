@@ -550,8 +550,33 @@ namespace XpAttributes
                         " max_level=" + ec.D("enemies", 1, "max_level", -1) + " exp=" + ec.D("enemies", 1, "exp", -1) +
                         " gold=" + ec.D("enemies", 1, "gold", -1) + " size=" + ec.D("enemies", 1, "size", -1) +
                         " str=" + ec.D("enemies", 1, "str", -1) + " def=" + ec.D("enemies", 1, "def", -1));
-                    ef.TestSetEnemy("hp", 300, 200, 10, 35, 12, 2);
-                    log.AppendLine("enemy1 lv1 above max -> max follows: hp=" + ec.D("enemies", 1, "hp", -1) + " hp_max=" + ec.D("enemies", 1, "hp_max", -1));
+                    // Levels: HP 12 at Lv 1, 31 at the max level 20
+                    ef.TestSetEnemy("hp", 12, 31, 20, 35, 12, 2);
+                    ec.Set("enemies", 1, "exp_max", 225);
+                    log.AppendLine("levels: hp=" + ec.D("enemies", 1, "hp", -1) + " hp_max=" + ec.D("enemies", 1, "hp_max", -1) + " max_level=" + ec.D("enemies", 1, "max_level", -1));
+                    log.AppendLine("Lv5 shown, not set yet (even growth 16): " + ef.TestEnemyLevel(5, "hp", -1) + "  stored hp_lv5: " + ec.Has("enemies", 1, "hp_lv5"));
+                    ef.TestEnemyLevel(5, "hp", 77);
+                    log.AppendLine("Lv5 typed 77: stored hp_lv5=" + ec.D("enemies", 1, "hp_lv5", -1) + " hp=" + ec.D("enemies", 1, "hp", -1) + " hp_max=" + ec.D("enemies", 1, "hp_max", -1));
+                    log.AppendLine("back to Lv1: " + ef.TestEnemyLevel(1, "hp", -1) + "  Lv5 again (remembered 77): " + ef.TestEnemyLevel(5, "hp", -1) + "  Lv6 (even 17): " + ef.TestEnemyLevel(6, "hp", -1) + "  Lv20 (= max 31): " + ef.TestEnemyLevel(20, "hp", -1));
+                    ef.TestEnemyLevel(20, "hp", 40);
+                    log.AppendLine("Lv20 typed 40 -> max value: hp_max=" + ec.D("enemies", 1, "hp_max", -1));
+                    ef.TestEnemyLevel(1, "hp", -1);
+                    ef.DoAutoFillEnemy();
+                    log.AppendLine("auto fill: hp_lv2=" + ec.D("enemies", 1, "hp_lv2", -1) + " hp_lv5=" + ec.D("enemies", 1, "hp_lv5", -1) + " (77 replaced) hp_lv19=" + ec.D("enemies", 1, "hp_lv19", -1) +
+                        " exp_lv10=" + ec.D("enemies", 1, "exp_lv10", -1) + " str_lv10=" + ec.D("enemies", 1, "str_lv10", -1) + " hp_lv20 stored: " + ec.Has("enemies", 1, "hp_lv20"));
+                    // picture of the page at Lv 5
+                    ef.TestEnemyLevel(5, "hp", -1);
+                    ef.SetFooter("Project: " + p.Name + "  ·  saved");
+                    ef.Size = new Size(ef.Width, 2000);
+                    ef.StartPosition = FormStartPosition.Manual;
+                    ef.Location = new Point(-3000, -3000);
+                    ef.Show();
+                    Application.DoEvents();
+                    using (var bmp = new Bitmap(ef.Width, ef.Height))
+                    {
+                        ef.DrawToBitmap(bmp, new Rectangle(0, 0, ef.Width, ef.Height));
+                        bmp.Save(Path.Combine(outDir, "panel_Enemies_Lv5.png"));
+                    }
                 }
 
                 // Render each page to PNG for a visual check.

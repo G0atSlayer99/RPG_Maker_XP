@@ -124,6 +124,12 @@ module BattleUI
   #==========================================================================
   # * General
   #==========================================================================
+  # Name on plates and windows: enemies with their level ("Soldat Lvl. 1")
+  def self.display_name(b)
+    return b.name unless b.is_a?(Game_Enemy) and b.respond_to?(:level)
+    return b.name + " Lvl. " + b.level.to_s
+  end
+
   def self.on?
     return $scene.is_a?(Scene_Battle)
   end
@@ -497,7 +503,7 @@ module BattleUI
     hp = shown.to_s + "/" + battler.maxhp.to_s
     hw = body_width(b, hp, 11, true)
     draw_body(b, w - 6 - hw - 2, 1, hw + 2, 16, hp, 11, CREAM, 2, true)
-    draw_sc(b, 6, 1, w - 16 - hw, 16, battler.name, 12, NAME_GOLD)
+    draw_sc(b, 6, 1, w - 16 - hw, 16, display_name(battler), 12, NAME_GOLD)
     sv = battler.bui_shown_hp || shown
     hp_bar(b, 5, 17, w - 10, 7, sv, sv, battler.maxhp, track, bar)
   end
@@ -597,7 +603,7 @@ module BattleUI
       notch = 0 if notch < 0
       b.fill_rect(rx + i, y - 1, 1, 28 - notch, DARK_RED)
     end
-    draw_sc(b, x + 14, y + 10, w - 56, 24, target.name, 18, NAME_GOLD)
+    draw_sc(b, x + 14, y + 10, w - 56, 24, display_name(target), 18, NAME_GOLD)
     b.fill_rect(x + 14, y + 36, w - 28, 1, GOLD)
     # KP  cur -> after
     draw_sc(b, x + 14, y + 42, 40, 22, TEXT_HP, 15, CREAM)
@@ -656,7 +662,7 @@ module BattleUI
     b = Bitmap.new(w + 4, h + 4)
     book_panel(b, 0, 0, w, h)
     draw_seal(b, 19, 17, 18, ROMAN[slot] || "")
-    draw_sc(b, 33, 6, w - 42, 22, target.name, 15, NAME_GOLD)
+    draw_sc(b, 33, 6, w - 42, 22, display_name(target), 15, NAME_GOLD)
     b.fill_rect(10, 29, w - 20, 1, GOLD)
     draw_sc(b, 11, 32, 30, 20, TEXT_HP, 13, CREAM)
     right = w - 11
@@ -916,7 +922,7 @@ module BattleUI
         @plates[b] = s
       end
       bright = (b == @active_battler or @targets.include?(b))
-      key = [b.name, b.bui_shown_hp, BattleUI.shown_hp(b), b.maxhp, bright]
+      key = [BattleUI.display_name(b), b.bui_shown_hp, BattleUI.shown_hp(b), b.maxhp, bright]
       if s.instance_variable_get(:@bui_key) != key
         s.instance_variable_set(:@bui_key, key)
         BattleUI.draw_plate(s.bitmap, b, bright)

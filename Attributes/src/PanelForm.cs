@@ -79,7 +79,9 @@ namespace XpAttributes
         Label aExpHint, aDefault;
         readonly List<StatRow> aStats = new List<StatRow>();
         // Enemy page
-        NumericUpDown eMaxLevel, eExp, eGold, eSize;
+        NumericUpDown eLevel, eMaxLevel, eSize;
+        Button eAutoFill;
+        int eShownId = -1;
         Label eDefault;
         readonly List<StatRow> eStats = new List<StatRow>();
         // Weapon / armor / state page
@@ -222,7 +224,7 @@ namespace XpAttributes
         {
             public StatDef Def;
             public NumericUpDown Lv1, Max;
-            public Label MaxLabel;
+            public Label CurLabel, MaxLabel;
         }
 
         class ClassItem
@@ -324,6 +326,13 @@ namespace XpAttributes
             p.Height = y + 40;
         }
 
+        /// <summary>EXP and Gold: one value per level, like the stats.</summary>
+        public static readonly StatDef[] EnemyRewards =
+        {
+            new StatDef("exp", "EXP", "experience, 0 – 999999", 0, 999999, -1, 0, "When defeated: EXP to every living squad member."),
+            new StatDef("gold", "Gold", "0 – 9999999", 0, 9999999, -1, 0, "When defeated: Gold once for the whole unit."),
+        };
+
         void BuildEnemyPage()
         {
             const int gw = 284;
@@ -332,38 +341,46 @@ namespace XpAttributes
             var p = NewPage(PanelMode.Enemies, 100);
             EventHandler ch = (s, e) => OnEnemyEdited(s);
 
-            // Level
-            var gl = new GroupBox { Text = "LV  (level, max. " + MaxActorLevel + ")", Location = new Point(8, y), Size = new Size(gw, 100) };
-            eMaxLevel = Field(gl, "Max level", 10, 20, 82, 1, MaxActorLevel, ch, out cap);
+            // Level shown / max level
+            var gl = new GroupBox { Text = "LV  (level, max. " + MaxActorLevel + ")", Location = new Point(8, y), Size = new Size(gw, 128) };
+            eLevel = Field(gl, "Level shown", 10, 20, 127, 1, MaxActorLevel, (s, e) => OnEnemyLevelShown(), out cap);
+            eMaxLevel = Field(gl, "Max level", 147, 20, 127, 1, MaxActorLevel, ch, out cap);
             gl.Controls.Add(new Label
             {
-                Text = "Stats grow evenly from Level 1 to Max level. The level is set on the map: <Enemy 1 Lv5> = Troop 1 at level 5.",
-                Location = new Point(101, 20), Size = new Size(176, 74), ForeColor = Color.DimGray
+                Text = "Pick a level to see and change its values; each level keeps its own. The max level column is the same for every level. On the map: <Enemy 1 Lv5> = Troop 1 at level 5.",
+                Location = new Point(10, 62), Size = new Size(264, 62), ForeColor = Color.DimGray
             });
             p.Controls.Add(gl);
             y += gl.Height + 8;
 
-            // Rewards and size
-            var gr = new GroupBox { Text = "Rewards and size", Location = new Point(8, y), Size = new Size(gw, 114) };
-            eExp = Field(gr, "EXP", 10, 20, 82, 0, 999999, ch, out cap);
-            eGold = Field(gr, "Gold", 101, 20, 82, 0, 9999999, ch, out cap);
-            eSize = Field(gr, "Size (tiles)", 192, 20, 82, 1, 3, ch, out cap);
-            gr.Controls.Add(new Label { Text = "When defeated: EXP to every living squad member, Gold once. Size: 1 = 1×1, 2 = 2×2, 3 = 3×3 on the map.", Location = new Point(10, 62), Size = new Size(264, 48), ForeColor = Color.DimGray });
-            p.Controls.Add(gr);
-            y += gr.Height + 8;
-
-            // Attributes
-            foreach (var d in ActorStats)
+            // EXP, Gold and the attributes: value at the shown level | value at the max level
+            var defs = new List<StatDef>(EnemyRewards);
+            defs.AddRange(ActorStats);
+            foreach (var d in defs)
             {
                 var g = new GroupBox { Text = d.Title + "  (" + d.Desc + ")", Location = new Point(8, y), Size = new Size(gw, 98) };
                 var row = new StatRow { Def = d };
-                row.Lv1 = Field(g, "Level 1", 10, 20, 127, d.Min, d.Max, ch, out cap);
+                row.Lv1 = Field(g, "Level 1", 10, 20, 127, d.Min, d.Max, ch, out row.CurLabel);
                 row.Max = Field(g, "Max level", 147, 20, 127, d.Min, d.Max, ch, out row.MaxLabel);
                 g.Controls.Add(new Label { Text = d.Hint, Location = new Point(10, 62), Size = new Size(264, 32), ForeColor = Color.DimGray });
                 p.Controls.Add(g);
                 eStats.Add(row);
                 y += g.Height + 8;
+                if (d.Key == "gold")
+                {
+                    // Size: one value for all levels
+                    var gs = new GroupBox { Text = "Size  (tiles on the map)", Location = new Point(8, y), Size = new Size(gw, 82) };
+                    eSize = Field(gs, "Size", 10, 20, 82, 1, 3, ch, out cap);
+                    gs.Controls.Add(new Label { Text = "1 = 1×1, 2 = 2×2, 3 = 3×3. Same for every level.", Location = new Point(101, 24), Size = new Size(176, 50), ForeColor = Color.DimGray });
+                    p.Controls.Add(gs);
+                    y += gs.Height + 8;
+                }
             }
+
+            eAutoFill = new Button { Location = new Point(8, y + 2), Size = new Size(gw, 28) };
+            eAutoFill.Click += (s, e) => AutoFillEnemy();
+            p.Controls.Add(eAutoFill);
+            y += 36;
 
             var reset = new Button { Text = "Reset to defaults", Location = new Point(8, y + 2), Size = new Size(130, 25) };
             reset.Click += (s, e) => ResetEnemy();
@@ -394,10 +411,41 @@ namespace XpAttributes
                 d[s.Key + "_max"] = a;
             }
             d["max_level"] = 1;
-            d["exp"] = e != null ? Math.Max(0, e.Field("exp", 0)) : 0;
-            d["gold"] = e != null ? Math.Max(0, e.Field("gold", 0)) : 0;
+            d["exp"] = d["exp_max"] = e != null ? Math.Max(0, e.Field("exp", 0)) : 0;
+            d["gold"] = d["gold_max"] = e != null ? Math.Max(0, e.Field("gold", 0)) : 0;
             d["size"] = 1;
             return d;
+        }
+
+        /// <summary>Even growth from v1 (level 1) to top (max level ml), rounded – same as Attributes.even_value in the game.</summary>
+        public static int EvenValue(int v1, int top, int lv, int ml)
+        {
+            if (ml <= 1) return v1;
+            long d = (long)(top - v1) * (lv - 1);
+            long n = ml - 1;
+            long q = (Math.Abs(d) * 2 + n) / (2 * n);
+            return (int)(v1 + (d < 0 ? -q : q));
+        }
+
+        /// <summary>Config key of a value at a level: "hp" (level 1), "hp_max" (max level), "hp_lv5" (in between).</summary>
+        public static string EnemyKey(string key, int lv, int ml)
+        {
+            if (lv <= 1) return key;
+            if (lv >= ml) return key + "_max";
+            return key + "_lv" + lv;
+        }
+
+        /// <summary>Value of an enemy stat / EXP / Gold at a level (the level's own value, otherwise even growth).</summary>
+        static double EnemyValue(AttrConfig c, int id, Dictionary<string, int> d, string key, int lv, int ml)
+        {
+            const string sec = "enemies";
+            bool edited = c.Has(sec, id, "hp");
+            double v1 = edited ? c.D(sec, id, key, d[key]) : d[key];
+            double top = edited ? c.D(sec, id, key + "_max", v1) : d[key + "_max"];
+            if (ml <= 1 || lv <= 1) return v1;
+            if (lv >= ml) return top;
+            if (edited && c.Has(sec, id, key + "_lv" + lv)) return c.D(sec, id, key + "_lv" + lv, v1);
+            return EvenValue((int)v1, (int)top, lv, ml);
         }
 
         void LoadEnemy(Project p)
@@ -406,16 +454,18 @@ namespace XpAttributes
             const string sec = "enemies";
             var d = EnemyDefaults(c, p.Find(sec, entryId));
             bool edited = c.Has(sec, entryId, "hp");
-            SetNum(eMaxLevel, c.D(sec, entryId, "max_level", d["max_level"]));
-            SetNum(eExp, c.D(sec, entryId, "exp", d["exp"]));
-            SetNum(eGold, c.D(sec, entryId, "gold", d["gold"]));
+            int ml = Math.Max(1, Math.Min(MaxActorLevel, (int)c.D(sec, entryId, "max_level", d["max_level"])));
+            SetNum(eMaxLevel, ml);
+            eLevel.Maximum = ml;
+            if (eShownId != entryId) { eShownId = entryId; eLevel.Value = 1; }   // every enemy opens at level 1
+            int lv = (int)eLevel.Value;
             SetNum(eSize, c.D(sec, entryId, "size", d["size"]));
             foreach (var r in eStats)
             {
-                double lv1 = edited ? c.D(sec, entryId, r.Def.Key, d[r.Def.Key]) : d[r.Def.Key];
-                double top = edited ? c.D(sec, entryId, r.Def.Key + "_max", lv1) : d[r.Def.Key + "_max"];
+                string k = r.Def.Key;
+                double top = edited ? c.D(sec, entryId, k + "_max", c.D(sec, entryId, k, d[k])) : d[k + "_max"];
                 SetNum(r.Max, top);
-                SetNum(r.Lv1, Math.Min(lv1, (double)r.Max.Value));
+                SetNum(r.Lv1, EnemyValue(c, entryId, d, k, lv, ml));
             }
             eDefault.Text = edited ? "Edited." : "Not edited yet – uses the Database values.";
             UpdateEnemyLabels();
@@ -423,8 +473,27 @@ namespace XpAttributes
 
         void UpdateEnemyLabels()
         {
-            string max = "Max level (Lv " + eMaxLevel.Value + ")";
-            foreach (var r in eStats) r.MaxLabel.Text = max;
+            int ml = (int)eMaxLevel.Value, lv = (int)eLevel.Value;
+            string cur = lv <= 1 ? "Level 1" : (lv >= ml ? "Level " + lv + " (= max level)" : "Level " + lv);
+            string max = "Max level (Lv " + ml + ")";
+            foreach (var r in eStats) { r.CurLabel.Text = cur; r.MaxLabel.Text = max; }
+            eAutoFill.Enabled = ml >= 3;
+            eAutoFill.Text = ml >= 3 ? "Auto fill Lv 2 – " + (ml - 1) + " evenly (Lv 1 → Lv " + ml + ")…" : "Auto fill (needs a max level of 3 or more)";
+        }
+
+        /// <summary>The shown level changed: show that level's values (nothing is saved).</summary>
+        void OnEnemyLevelShown()
+        {
+            if (loading || mode != PanelMode.Enemies) return;
+            LoadValues();
+        }
+
+        /// <summary>First edit of an enemy: store all its starting values, so only the changed value differs.</summary>
+        void EnsureEnemy(Project p)
+        {
+            var c = p.Config;
+            if (c.Has("enemies", entryId, "hp")) return;
+            foreach (var kv in EnemyDefaults(c, p.Find("enemies", entryId))) c.Set("enemies", entryId, kv.Key, kv.Value);
         }
 
         void OnEnemyEdited(object sender)
@@ -432,31 +501,54 @@ namespace XpAttributes
             if (loading) return;
             var p = ctl.Project;
             if (p == null || mode != PanelMode.Enemies) return;
-            loading = true;
-            try
-            {
-                foreach (var r in eStats)
-                {
-                    if (r.Lv1.Value <= r.Max.Value) continue;
-                    if (sender == r.Max) r.Lv1.Value = r.Max.Value;
-                    else r.Max.Value = r.Lv1.Value;
-                }
-            }
-            finally { loading = false; }
             var c = p.Config;
             const string sec = "enemies";
-            c.Set(sec, entryId, "max_level", V(eMaxLevel));
-            c.Set(sec, entryId, "exp", V(eExp));
-            c.Set(sec, entryId, "gold", V(eGold));
-            c.Set(sec, entryId, "size", V(eSize));
+            EnsureEnemy(p);
+            int ml = (int)eMaxLevel.Value, lv = (int)eLevel.Value;
+            if (sender == eMaxLevel) c.Set(sec, entryId, "max_level", V(eMaxLevel));
+            else if (sender == eSize) c.Set(sec, entryId, "size", V(eSize));
+            else
+                foreach (var r in eStats)
+                {
+                    if (sender == r.Max) c.Set(sec, entryId, r.Def.Key + "_max", V(r.Max));
+                    else if (sender == r.Lv1) c.Set(sec, entryId, EnemyKey(r.Def.Key, lv, ml), V(r.Lv1));
+                }
+            eDefault.Text = "Edited.";
+            ctl.ScheduleSave();
+            LoadValues();   // level range, labels, shown level = max level shares the max value
+        }
+
+        void AutoFillEnemy()
+        {
+            int ml = (int)eMaxLevel.Value;
+            if (ml < 3 || ctl.Project == null) return;
+            var answer = MessageBox.Show(this,
+                "Fill every stat, EXP and Gold for Lv 2 – Lv " + (ml - 1) + " evenly between the Lv 1 and the Lv " + ml + " (max level) values?\n\n" +
+                "Values you set for these levels are replaced. Lv 1 and the max level values stay as they are.",
+                "Auto fill levels", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes) return;
+            DoAutoFillEnemy();
+        }
+
+        /// <summary>Writes the even value of every level between 1 and the max level (no question).</summary>
+        public void DoAutoFillEnemy()
+        {
+            var p = ctl.Project;
+            if (p == null) return;
+            var c = p.Config;
+            const string sec = "enemies";
+            EnsureEnemy(p);
+            int ml = (int)eMaxLevel.Value;
             foreach (var r in eStats)
             {
-                c.Set(sec, entryId, r.Def.Key, V(r.Lv1));
-                c.Set(sec, entryId, r.Def.Key + "_max", V(r.Max));
+                string k = r.Def.Key;
+                int v1 = (int)c.D(sec, entryId, k, 0);
+                int top = (int)c.D(sec, entryId, k + "_max", v1);
+                for (int lv = 2; lv < ml; lv++) c.Set(sec, entryId, k + "_lv" + lv, EvenValue(v1, top, lv, ml));
             }
             eDefault.Text = "Edited.";
-            UpdateEnemyLabels();
             ctl.ScheduleSave();
+            LoadValues();
         }
 
         void ResetEnemy()
@@ -464,16 +556,35 @@ namespace XpAttributes
             var p = ctl.Project;
             if (p == null) return;
             p.Config.Clear("enemies", entryId);
+            eShownId = -1;
             LoadValues();
             ctl.ScheduleSave();
         }
 
-        /// <summary>Self-test: sets one enemy stat and the level / reward fields like a user would.</summary>
+        /// <summary>Self-test: sets one enemy stat and the level / reward fields like a user would (at level 1).</summary>
         public void TestSetEnemy(string key, int lv1, int top, int maxLevel, int exp, int gold, int size)
         {
-            eMaxLevel.Value = maxLevel; eExp.Value = exp; eGold.Value = gold; eSize.Value = size;
+            eMaxLevel.Value = maxLevel; eSize.Value = size;
+            eLevel.Value = 1;
             foreach (var r in eStats)
+            {
+                if (r.Def.Key == "exp") r.Lv1.Value = exp;
+                if (r.Def.Key == "gold") r.Lv1.Value = gold;
                 if (r.Def.Key == key) { r.Max.Value = top; r.Lv1.Value = lv1; }
+            }
+        }
+
+        /// <summary>Self-test: shows a level and (if value >= 0) types a value for one stat at that level; returns the shown value.</summary>
+        public decimal TestEnemyLevel(int lv, string key, int value)
+        {
+            eLevel.Value = lv;
+            foreach (var r in eStats)
+                if (r.Def.Key == key)
+                {
+                    if (value >= 0) r.Lv1.Value = value;
+                    return r.Lv1.Value;
+                }
+            return -1;
         }
 
         void BuildBonusPage()

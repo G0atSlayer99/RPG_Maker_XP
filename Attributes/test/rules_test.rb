@@ -40,12 +40,30 @@ begin
   e = Game_Enemy.new(1, 0)
   check("enemy Lv1: HP 20, Str 10, Def 3 (#{e.maxhp}, #{e.str}, #{e.pdef})", e.maxhp == 20 && e.str == 10 && e.pdef == 3)
   e.level = 4
-  check("enemy Lv4: HP 20+180*3/9=80, Str 16, Def 6, Spd 16 (#{e.maxhp}, #{e.str}, #{e.pdef}, #{e.agi}); HP refilled #{e.hp}", e.maxhp == 80 && e.str == 16 && e.pdef == 6 && e.agi == 16 && e.hp == 80)
+  check("enemy Lv4: HP 20+180*3/9=80, Str 16.7->17 (rounded), Def 6, Spd 16 (#{e.maxhp}, #{e.str}, #{e.pdef}, #{e.agi}); HP refilled #{e.hp}", e.maxhp == 80 && e.str == 17 && e.pdef == 6 && e.agi == 16 && e.hp == 80)
   e.level = 10
   check("enemy Lv10 = max values (HP #{e.maxhp}, Str #{e.str})", e.maxhp == 200 && e.str == 30)
   e.level = 50
   check("enemy above its max level stays at max (HP #{e.maxhp})", e.maxhp == 200)
   check("enemy EXP / Gold / Size / Move from the panel (#{e.exp}, #{e.gold}, #{e.attr_size}, #{e.attr_move})", e.exp == 35 && e.gold == 12 && e.attr_size == 2 && e.attr_move == 6)
+  # v2.6: a level's own values, EXP / Gold per level
+  ce = cfg["enemies"][dieb]
+  ce["hp_lv4"] = 99.0; ce["exp_max"] = 125.0; ce["gold_max"] = 30.0
+  e.level = 4
+  check("own value for Lv4: HP 99 (#{e.maxhp}); other stats still even (Str #{e.str})", e.maxhp == 99 && e.str == 17)
+  e.level = 5
+  check("Lv5 without own value: even growth HP 20+180*4/9=100 (#{e.maxhp})", e.maxhp == 100)
+  e.level = 4
+  check("EXP / Gold per level: Lv4 EXP 35+90*3/9=65, Gold 12+18*3/9=18 (#{e.exp}, #{e.gold})", e.exp == 65 && e.gold == 18)
+  e.level = 10
+  check("Lv10 EXP / Gold = max values (#{e.exp}, #{e.gold})", e.exp == 125 && e.gold == 30)
+  ce.delete("hp_lv4"); ce.delete("exp_max"); ce.delete("gold_max")
+  ev = lambda { |ev_a, ev_b| (1..20).collect { |ev_l| Attributes.even_value(ev_a, ev_b, ev_l, 20) } }
+  x1 = ev.call(12, 31); x2 = ev.call(12, 50); x3 = ev.call(12, 19)
+  steps = lambda { |st_v| (1...st_v.size).collect { |st_i| st_v[st_i] - st_v[st_i - 1] } }
+  check("even growth 12 -> 31 over Lv 1-20: +1 every level", x1[0] == 12 && x1[-1] == 31 && steps.call(x1).uniq == [1])
+  check("even growth 12 -> 50: +2 every level", x2[-1] == 50 && steps.call(x2).uniq == [2])
+  check("even growth 12 -> 19: +1 every few levels, spread out (#{x3.inspect})", x3[-1] == 19 && steps.call(x3).sort.uniq == [0, 1] && steps.call(x3).select { |st_d| st_d == 1 }.size == 7)
   u = Game_Enemy.new(1, 0)
   cfg["enemies"].delete(dieb)
   check("enemy not edited: Database values (HP #{u.maxhp} = #{$data_enemies[dieb].maxhp})", u.maxhp == $data_enemies[dieb].maxhp && u.exp == $data_enemies[dieb].exp)

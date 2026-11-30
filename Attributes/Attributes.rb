@@ -1,5 +1,5 @@
 #==============================================================================
-# ** Attributes  v2.5
+# ** Attributes  v2.6
 #------------------------------------------------------------------------------
 #  Extra database attributes, edited with AttributesEditor.exe (the panel that
 #  opens next to the Database window) and stored in Data/Attributes.rxdata.
@@ -41,11 +41,13 @@
 #      enemies, then party / troop order. Guard is removed from the commands.
 #    Equipment is ignored for actors edited in the panel (no weapon ATK, no
 #      armor Def / Res, no equipment crit bonus) until the equipment rework.
-#  ENEMIES edited in the panel (Enemies page): every stat has a level 1 and a
-#    max level value; at level L it is level 1 value + (max - level 1) *
-#    (L - 1) / (max level - 1). The level comes from FE Tactics markers
-#    (<Enemy 1 Lv5>), otherwise 1. EXP, Gold, Move and Size (1 = 1 tile,
-#    2 = 2x2, 3 = 3x3 in FE Tactics) are set in the panel too.
+#  ENEMIES edited in the panel (Enemies page): every stat, EXP and Gold has a
+#    level 1 value ("hp") and a max level value ("hp_max"); every level in
+#    between can have its own value ("hp_lv5", v2.6). A level without its
+#    own value grows evenly: level 1 value + (max - level 1) * (L - 1) /
+#    (max level - 1), rounded. The level comes from FE Tactics markers
+#    (<Enemy 1 Lv5>), otherwise 1. Size (1 = 1 tile, 2 = 2x2, 3 = 3x3 in
+#    FE Tactics) is one value for all levels.
 #
 #  Crit Rate   : chance (0 - 100 %) that an attack / skill is a critical hit
 #  Crit Damage : extra damage of a critical hit in % (100 = double damage)
@@ -230,7 +232,16 @@ module Attributes
   def self.enemy_max_level(id)
     return [[get("enemies", id, "max_level", 1).to_i, 1].max, MAX_LEVEL].min
   end
-  # Stat of an edited enemy at a level (nil if the enemy is not edited)
+  # Even growth from v1 (level 1) to top (max level ml), rounded
+  def self.even_value(v1, top, level, ml)
+    return v1 if ml <= 1
+    d = (top - v1) * (level - 1)
+    n = ml - 1
+    q = (d.abs * 2 + n) / (2 * n)
+    return v1 + (d < 0 ? -q : q)
+  end
+  # Stat (or "exp" / "gold") of an edited enemy at a level (nil if the enemy
+  # is not edited): the level's own value, otherwise even growth
   def self.enemy_value(id, key, level)
     return nil unless enemy_edited?(id)
     v1 = get("enemies", id, key, 0).to_i
@@ -238,7 +249,11 @@ module Attributes
     ml = enemy_max_level(id)
     return v1 if ml <= 1
     l = [[level.to_i, 1].max, ml].min
-    return v1 + (top - v1) * (l - 1) / (ml - 1)
+    return v1 if l == 1
+    return top if l == ml
+    own = get("enemies", id, key + "_lv" + l.to_s)
+    return own.to_i if own != nil
+    return even_value(v1, top, l, ml)
   end
   # FE Tactics size in tiles (1 = 1x1, 2 = 2x2, 3 = 3x3)
   def self.enemy_size(id)
@@ -768,11 +783,11 @@ class Game_Enemy < Game_Battler
   #--------------------------------------------------------------------------
   def exp
     return attributes_enemy_exp unless Attributes.enemy_edited?(@enemy_id)
-    return Attributes.get("enemies", @enemy_id, "exp", 0).to_i
+    return enemy_attr("exp")
   end
   def gold
     return attributes_enemy_gold unless Attributes.enemy_edited?(@enemy_id)
-    return Attributes.get("enemies", @enemy_id, "gold", 0).to_i
+    return enemy_attr("gold")
   end
   # FE Tactics: move points (nil = not edited) and size in tiles
   def attr_move

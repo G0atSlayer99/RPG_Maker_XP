@@ -7,7 +7,11 @@ Database doesn't have:
   Actors     Name, Class, Level / Max level (up to 100) / EXP per level-up,
              HP, SP, Str, Mg, Crtr, CrtD, Spd, Luck, Def, Res, Move:
              a value at level 1 and a value at the max level
-  Enemies    Crit Rate / Crit Damage
+  Enemies    Max level; every stat, EXP and Gold per level ("Level shown" picks the
+             level, the right column is the max level value, the same for every
+             level); levels without their own value grow evenly; "Auto fill"
+             fills Lv 2 to max level - 1 evenly (asks first). Size, Crit Rate /
+             Crit Damage. In battle and on the map: "Soldat Lvl. 5".
   Weapons    crit bonus while equipped
   Armors     crit bonus while equipped
   States     crit bonus while the state is active

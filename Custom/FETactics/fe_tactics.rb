@@ -378,6 +378,12 @@ end
 #==============================================================================
 module FE_Draw
   module_function
+  # Name shown for a unit leader / fighter: enemies with their level
+  # ("Soldat Lvl. 1"), party members as they are
+  def unit_name(b)
+    return b.name unless b.is_a?(Game_Enemy) and b.respond_to?(:level)
+    return b.name + " Lvl. " + b.level.to_s
+  end
   def team_color(unit)
     return unit.player? ? Color.new(140, 190, 255) : Color.new(255, 130, 130)
   end
@@ -1066,9 +1072,9 @@ class Window_FEInfo < Window_Base
     c.clear
     b = @unit.battler
     c.font.color = FE_Draw.team_color(@unit)
-    c.draw_text(0, 0, 160, 26, b.name)
+    c.draw_text(0, 0, 176, 26, FE_Draw.unit_name(b))
     c.font.color = normal_color
-    lv = b.respond_to?(:level) ? "Lv " + b.level.to_s + "   " : ""
+    lv = (b.is_a?(Game_Actor) and b.respond_to?(:level)) ? "Lv " + b.level.to_s + "   " : ""
     c.draw_text(0, 0, 256, 26, lv + @unit.hp_rate.to_s + "%", 2)
     list.each_with_index do |m, i|
       y = 26 * (i + 1)
@@ -1112,7 +1118,7 @@ class Window_FEForecast < Window_Base
       u = pair[0]
       x = pair[1]
       c.font.color = FE_Draw.team_color(u)
-      c.draw_text(x, 0, 104, 26, u.battler.name)
+      c.draw_text(x, 0, 112, 26, FE_Draw.unit_name(u.battler))
       c.font.color = normal_color
       c.draw_text(x, 0, 156, 26, u.hp_rate.to_s + "%", 2)
       u.members.each_with_index do |m, i|
@@ -1176,9 +1182,9 @@ class Window_FEForecast < Window_Base
     c = self.contents
     c.clear
     c.font.color = FE_Draw.team_color(a)
-    c.draw_text(0, 0, 124, 26, a.battler.name)
+    c.draw_text(0, 0, 124, 26, FE_Draw.unit_name(a.battler))
     c.font.color = FE_Draw.team_color(b)
-    c.draw_text(132, 0, 124, 26, b.battler.name, 2)
+    c.draw_text(132, 0, 124, 26, FE_Draw.unit_name(b.battler), 2)
     rows.each_with_index do |r, i|
       y = 26 * (i + 1)
       c.font.color = normal_color
@@ -1224,7 +1230,7 @@ class Window_FECombat < Window_Base
       x = pair[1]
       next if u == nil
       c.font.color = FE_Draw.team_color(u)
-      c.draw_text(x, 0, 288, 28, u.battler.name)
+      c.draw_text(x, 0, 288, 28, FE_Draw.unit_name(u.battler))
       c.font.color = normal_color
       c.draw_text(x, 0, 288, 28, u.alive_members.size.to_s + "/" +
                   u.members.size.to_s + "   " + u.hp_rate.to_s + "%", 2)
