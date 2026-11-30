@@ -492,6 +492,7 @@ namespace XpAttributes
                         Process.Start(new ProcessStartInfo(args[0], string.Join(" ", args.Skip(1).ToArray())) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(args[0])) });
                     return 0;
                 }
+                Application.AddMessageFilter(new WheelGuard());
                 Application.Run(new Controller(args));
             }
             return 0;

@@ -18,6 +18,7 @@
 *.obj
 *.pdb
 *.tmp
+*.bak
 Thumbs.db
 desktop.ini
 .vs/
