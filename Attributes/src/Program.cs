@@ -19,6 +19,7 @@ namespace XpAttributes
         public static bool TestMode;   // --selftest: no tray icon, no launching, nothing remembered
         readonly PanelForm panel;
         readonly ClassGrowthForm growth;
+        PetsForm pets;
         int lastDbClass = -1;
         readonly NotifyIcon tray;
         readonly System.Windows.Forms.Timer tick, saveTimer;
@@ -400,11 +401,8 @@ namespace XpAttributes
             IntPtr fg = Win32.GetForegroundWindow();
             bool active = fg == h || fg == growth.Handle || (fg != IntPtr.Zero && Win32.ProcessOf(fg) == dbPid) || Form.ActiveForm == growth;
             if (growth.TopMost != active) growth.TopMost = active;
-            if (!growth.Visible)
-            {
-                growth.Docked = true;
-                growth.Show();
-            }
+            growth.Docked = true;
+            if (!growth.Visible) growth.Show();
         }
 
         void HidePanel()
@@ -414,6 +412,45 @@ namespace XpAttributes
                 panel.Flush();
                 panel.Hide();
             }
+        }
+
+        /// <summary>Opens the Pets (Begleiter) window next to the panel.</summary>
+        public void ShowPets()
+        {
+            if (Project == null)
+            {
+                MessageBox.Show("No project yet – open the Database of a project first.", PanelForm.AppTitle);
+                return;
+            }
+            if (pets == null || pets.IsDisposed) pets = new PetsForm(this) { Icon = panel.Icon };
+            pets.ShowList(-1);
+            if (!pets.Visible)
+            {
+                var screen = Screen.FromRectangle(panel.Bounds).WorkingArea;
+                int x = panel.Visible ? panel.Left - pets.Width : screen.Left + 40;
+                if (x < screen.Left) x = Math.Min(screen.Right - pets.Width, panel.Right);
+                pets.Location = new Point(Math.Max(screen.Left, x), Math.Max(screen.Top, Math.Min(panel.Top, screen.Bottom - pets.Height)));
+                pets.Show();
+            }
+            pets.TopMost = true;
+            pets.Activate();
+        }
+
+        /// <summary>Level-up chances of one Begleiter (from the Pets window).</summary>
+        public void ShowPetGrowth(int petId)
+        {
+            growth.Docked = false;
+            growth.ShowPet(petId);
+            if (pets != null && pets.Visible)
+            {
+                var screen = Screen.FromRectangle(pets.Bounds).WorkingArea;
+                int x = pets.Right;
+                if (x + growth.Width > screen.Right) x = Math.Max(screen.Left, pets.Left - growth.Width);
+                growth.Location = new Point(x, Math.Max(screen.Top, Math.Min(pets.Top, screen.Bottom - growth.Height)));
+            }
+            growth.TopMost = true;
+            growth.Show();
+            growth.Activate();
         }
 
         public void PanelClosedByUser()
@@ -468,6 +505,7 @@ namespace XpAttributes
             tray.Dispose();
             panel.Close();
             growth.Close();
+            if (pets != null) pets.Close();
             ExitThread();
         }
     }
@@ -632,7 +670,7 @@ namespace XpAttributes
                     log.AppendLine("after reset: has actor2=" + p.Config.Data["actors"].ContainsKey(2) + " status=" + ((Label)get("aDefault")).Text + " hp lv1=" + lv1.Value + " name=" + ((TextBox)get("aName")).Text);
                 }
 
-                // Klassen-Wachstum window
+                // Level-up chances window: per character (migrated once from actor 1's class) and per Begleiter
                 {
                     var g = (ClassGrowthForm)typeof(Controller).GetField("growth", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(ctl);
                     g.StartPosition = FormStartPosition.Manual;
@@ -640,37 +678,51 @@ namespace XpAttributes
                     g.Show();
                     g.ShowClasses(1);
                     Application.DoEvents();
-                    Action<string> shot = name =>
+                    Action<Form, string> shot = (f, name) =>
                     {
                         Application.DoEvents();
-                        using (var bmp = new Bitmap(g.Width, g.Height))
+                        using (var bmp = new Bitmap(f.Width, f.Height))
                         {
-                            g.DrawToBitmap(bmp, new Rectangle(0, 0, g.Width, g.Height));
+                            f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
                             bmp.Save(Path.Combine(outDir, name));
                         }
                     };
-                    shot("growth_default.png");
-                    log.AppendLine("growth class1 defaults: KP avg=" + g.TestAvg(0) + " Str avg=" + g.TestAvg(2) + " stored=" + p.Config.Data["classes"].ContainsKey(1));
+                    var acts = p.List("actors");
+                    log.AppendLine("migration done=" + p.Config.GrowthPerActor + "  actor1 str " + p.Config.D("actors", acts[0].Id, "str_p1", -1) + "/" + p.Config.D("actors", acts[0].Id, "str_p2", -1) +
+                        "  last actor str " + p.Config.D("actors", acts[acts.Count - 1].Id, "str_p1", -1) + "/" + p.Config.D("actors", acts[acts.Count - 1].Id, "str_p2", -1));
+                    shot(g, "growth_actors.png");
                     g.TestSet(2, 1, "70"); g.TestSet(2, 2, "20");
-                    log.AppendLine("Str 70/20: avg=" + g.TestAvg(2) + " error=" + g.TestError(2) + " saved p1=" + p.Config.D("classes", 1, "str_p1", -1) + " p2=" + p.Config.D("classes", 1, "str_p2", -1));
+                    log.AppendLine("actor " + acts[0].Id + " Str 70/20: avg=" + g.TestAvg(2) + " saved p1=" + p.Config.D("actors", acts[0].Id, "str_p1", -1) + " p2=" + p.Config.D("actors", acts[0].Id, "str_p2", -1));
                     g.TestSet(2, 2, "40");
-                    log.AppendLine("Str 70/40: avg=" + g.TestAvg(2) + " error=" + g.TestError(2) + " saved p2 still=" + p.Config.D("classes", 1, "str_p2", -1));
-                    shot("growth_error.png");
-                    g.TestSet(2, 2, "250");
-                    log.AppendLine("Str p2 '250' -> avg=" + g.TestAvg(2) + " (clamped 100, error)=" + g.TestError(2));
-                    g.TestSet(2, 1, ""); g.TestSet(2, 2, "");
-                    log.AppendLine("Str empty -> avg=" + g.TestAvg(2) + " saved p1=" + p.Config.D("classes", 1, "str_p1", -1) + " p2=" + p.Config.D("classes", 1, "str_p2", -1));
-                    g.ShowClasses(8);
-                    log.AppendLine("class8 Str avg=" + g.TestAvg(2) + " (defaults)");
-                    g.TestSet(0, 1, "100"); g.TestSet(0, 2, "0");
-                    shot("growth_class8.png");
+                    log.AppendLine("Str 70/40: error=" + g.TestError(2) + " saved p2 still=" + p.Config.D("actors", acts[0].Id, "str_p2", -1));
+                    g.TestSet(2, 1, "45"); g.TestSet(2, 2, "10");
+
+                    // Pets window
+                    ctl.ShowPets();
+                    var pf = (PetsForm)typeof(Controller).GetField("pets", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(ctl);
+                    pf.Location = new Point(-3000, -3000);
+                    pf.NewPet();
+                    int pid = pf.CurrentId;
+                    pf.TestName("Salamander");
+                    pf.TestStat("hp", 30, 250);
+                    pf.TestStat("intel", 7, 60);
+                    pf.TestLearn(5, 0);
+                    pf.TestLearn(3, 1);
+                    pf.TestGraphics("TestWalk", "TestBattler");
+                    var pc = p.Config;
+                    log.AppendLine("pet " + pid + ": name=" + pc.S("pets", pid, "name", "?") + " hp=" + pc.D("pets", pid, "hp", -1) + "/" + pc.D("pets", pid, "hp_max", -1) +
+                        " intel=" + pc.D("pets", pid, "intel", -1) + "/" + pc.D("pets", pid, "intel_max", -1) + " learnings=" + pc.S("pets", pid, "learnings", "?") +
+                        " walk=" + pc.S("pets", pid, "walk", "?") + " battler=" + pc.S("pets", pid, "battler", "?") + " max_level=" + pc.D("pets", pid, "max_level", -1));
+                    pf.Size = new Size(pf.Width, 640);
+                    shot(pf, "pets_window.png");
+                    ctl.ShowPetGrowth(pid);
+                    g.Location = new Point(-3000, -3000);
+                    g.TestSet(0, 1, "80"); g.TestSet(0, 2, "15");
+                    log.AppendLine("pet growth KP 80/15: avg=" + g.TestAvg(0) + " saved=" + pc.D("pets", pid, "hp_p1", -1) + "/" + pc.D("pets", pid, "hp_p2", -1));
+                    shot(g, "growth_pets.png");
                     p.SaveConfig();
                     var c3 = AttrConfig.Load(p.DataDir);
-                    log.AppendLine("reloaded: class1 str " + c3.D("classes", 1, "str_p1", -1) + "/" + c3.D("classes", 1, "str_p2", -1) + "  class8 hp " + c3.D("classes", 8, "hp_p1", -1) + "/" + c3.D("classes", 8, "hp_p2", -1));
-                    var reset = g.Controls.OfType<Panel>().SelectMany(x => x.Controls.OfType<Button>()).First();
-                    reset.PerformClick();
-                    log.AppendLine("after Zurücksetzen class8: stored=" + p.Config.Data["classes"].ContainsKey(8) + " KP avg=" + g.TestAvg(0));
-                    p.SaveConfig();
+                    log.AppendLine("reloaded: pet name=" + c3.S("pets", pid, "name", "?") + " hp_p1=" + c3.D("pets", pid, "hp_p1", -1) + " learnings=" + c3.S("pets", pid, "learnings", "?") + " growth_per_actor=" + c3.GrowthPerActor);
                 }
             }
             catch (Exception ex) { log.AppendLine("ERROR " + ex); }

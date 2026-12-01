@@ -96,7 +96,7 @@ namespace XpAttributes
         AreaPreview sPreview;
         // Settings page
         NumericUpDown dARate, dARateGrowth, dADmg, dADmgGrowth, dERate, dEDmg, maxDmg;
-        CheckBox showStatus;
+        CheckBox showStatus, allPets;
         TextBox rateName, dmgName;
         Label scriptState;
 
@@ -127,7 +127,10 @@ namespace XpAttributes
             lnkScript = new LinkLabel { Location = new Point(8, 544), Size = new Size(300, 34), Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, LinkColor = Color.FromArgb(180, 60, 0), Visible = false };
             lnkScript.LinkClicked += (s, e) => ctl.InstallScript();
             lblFooter = new Label { Location = new Point(8, 580), Size = new Size(300, 18), Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, ForeColor = Color.DimGray, AutoEllipsis = true };
-            Controls.AddRange(new Control[] { lblTitle, lblKind, content, lnkScript, lblFooter });
+            var pets = new Button { Text = "Pets…", Location = new Point(244, 26), Size = new Size(64, 22), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            pets.Click += (s, e) => ctl.ShowPets();
+            Controls.AddRange(new Control[] { lblTitle, lblKind, content, lnkScript, lblFooter, pets });
+            pets.BringToFront();
 
             BuildActorPage();
             BuildEnemyPage();
@@ -654,7 +657,7 @@ namespace XpAttributes
 
         void BuildSettingsPage()
         {
-            var p = NewPage(PanelMode.Settings, 450);
+            var p = NewPage(PanelMode.Settings, 510);
             EventHandler ch = (s, e) => OnSettingsEdited();
 
             var g1 = new GroupBox { Text = "Crit defaults for actors not edited yet", Location = new Point(8, 0), Size = new Size(284, 130) };
@@ -683,6 +686,11 @@ namespace XpAttributes
             dmgName.TextChanged += ch;
             g4.Controls.Add(dmgName);
 
+            var g6 = new GroupBox { Text = "Begleiter (pets)", Location = new Point(8, 450), Size = new Size(284, 52) };
+            allPets = new CheckBox { Text = "All Begleiter available (test)", Location = new Point(10, 20), Size = new Size(260, 22) };
+            allPets.CheckedChanged += ch;
+            g6.Controls.Add(allPets);
+
             var g5 = new GroupBox { Text = "Game script", Location = new Point(8, 384), Size = new Size(284, 60) };
             scriptState = new Label { Location = new Point(10, 18), Size = new Size(150, 36) };
             var install = new Button { Text = "Install / Update", Location = new Point(166, 15), Size = new Size(110, 24) };
@@ -691,7 +699,7 @@ namespace XpAttributes
             copy.LinkClicked += (s, e) => ctl.CopyScript();
             g5.Controls.AddRange(new Control[] { scriptState, install, copy });
 
-            p.Controls.AddRange(new Control[] { g1, g2, g3, g4, g5 });
+            p.Controls.AddRange(new Control[] { g1, g2, g3, g4, g5, g6 });
         }
 
         void BuildNoProjectPage()
@@ -867,6 +875,7 @@ namespace XpAttributes
                             SetNum(dERate, c.EnemyDefault[0]); SetNum(dEDmg, c.EnemyDefault[1]);
                             SetNum(maxDmg, c.MaxCritDamage);
                             showStatus.Checked = c.ShowInStatus;
+                            allPets.Checked = c.AllPets;
                             rateName.Text = c.RateName;
                             dmgName.Text = c.DamageName;
                             break;
@@ -1115,6 +1124,7 @@ namespace XpAttributes
             c.EnemyDefault = new[] { V(dERate), V(dEDmg) };
             c.MaxCritDamage = V(maxDmg);
             c.ShowInStatus = showStatus.Checked;
+            c.AllPets = allPets.Checked;
             c.RateName = rateName.Text;
             c.DamageName = dmgName.Text;
             ctl.ScheduleSave();

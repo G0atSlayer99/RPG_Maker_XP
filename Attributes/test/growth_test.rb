@@ -32,12 +32,11 @@ begin
   a.exp += 1000
   log << "after +1000 EXP " + stats(a) + "  growth=" + a.attr_growth.inspect + " last=" + a.last_growth.inspect
 
-  # 3 class values from the editor: class 2 Str 0/100 (always +2), Def 0/0 (never)
-  cfg["classes"][2] = { "str_p1" => 0.0, "str_p2" => 100.0, "def_p1" => 0.0, "def_p2" => 0.0 }
-  a.instance_variable_set(:@class_id, 2)
+  # 3 the character's own chances (v2.7): Str 0/100 (always +2), Def 0/0 (never)
+  cfg["actors"][1].update({ "str_p1" => 0.0, "str_p2" => 100.0, "def_p1" => 0.0, "def_p2" => 0.0 })
   before = [a.str, a.pdef]
   a.exp += 500
-  log << "class 2, 5 level-ups: str " + before[0].to_s + " -> " + a.str.to_s + " (expect +10)   pdef " + before[1].to_s + " -> " + a.pdef.to_s + " (expect same)"
+  log << "own chances, 5 level-ups: str " + before[0].to_s + " -> " + a.str.to_s + " (expect +10)   pdef " + before[1].to_s + " -> " + a.pdef.to_s + " (expect same)"
 
   # 4 caps: actor's max level value (str max 60) and global caps
   cfg["actors"][1]["hp_max"] = 20000.0

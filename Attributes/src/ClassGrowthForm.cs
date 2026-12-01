@@ -8,10 +8,10 @@ using System.Windows.Forms;
 namespace XpAttributes
 {
     /// <summary>
-    /// "Klassen-Wachstum": level-up chances per class. For every stat, p1 = chance of +1 and
-    /// p2 = chance of +2 per level-up (one roll: r &lt; p2 → +2, r &lt; p2 + p1 → +1).
-    /// Stored in Data/Attributes.rxdata, section "classes": { id => { "hp_p1" => 60.0, "hp_p2" => 30.0, ... } }.
-    /// A class without stored values uses the defaults.
+    /// "Level-Up-Chancen": level-up chances per character and per Begleiter (switch at the top).
+    /// For every stat, p1 = chance of +1 and p2 = chance of +2 per level-up (one roll: r &lt; p2 → +2,
+    /// r &lt; p2 + p1 → +1). Stored in Data/Attributes.rxdata, sections "actors" / "pets":
+    /// { id => { "hp_p1" => 60.0, "hp_p2" => 30.0, ... } }. Missing values use the defaults.
     /// </summary>
     public class ClassGrowthForm : Form
     {
@@ -38,9 +38,12 @@ namespace XpAttributes
             new GrowthStat("luck", "Luck", "Glück",            "2E8A5C", 30,  5),
             new GrowthStat("def",  "Def",  "Verteidigung",     "2E4A7A", 40, 10),
             new GrowthStat("res",  "Res",  "Resistenz",        "2A8580", 20,  0),
+            new GrowthStat("intel", "Int", "Intelligenz",      "8A6D2B", 20,  0),   // Begleiter only
         };
+        /// <summary>Stats that only Begleiter have (hidden for characters).</summary>
+        public static bool PetOnly(GrowthStat s) { return s.Key == "intel"; }
 
-        public const string Section = "classes";
+        string section = "actors";   // "actors" (Charaktere) or "pets" (Begleiter)
         static readonly Color ErrorRed = Color.FromArgb(0xC4, 0x2B, 0x1C);
         static readonly Color Gray = Color.FromArgb(96, 96, 96);
         static readonly Color LineGray = Color.FromArgb(225, 225, 225);
@@ -131,12 +134,14 @@ namespace XpAttributes
             public PercentBox P1, P2;
             public GrowthBar Bar;
             public Label Avg;
+            public List<Control> All = new List<Control>();
         }
 
         // ------------------------------------------------------------------ form
 
         readonly Controller ctl;
         readonly ListBox list;
+        readonly RadioButton modeActors, modePets;
         readonly Label header;
         readonly List<Row> rows = new List<Row>();
         bool loading;
@@ -146,28 +151,33 @@ namespace XpAttributes
         public ClassGrowthForm(Controller controller)
         {
             ctl = controller;
-            Text = "Klassen-Wachstum";
+            Text = "Level-Up-Chancen";
             Font = new Font("Segoe UI", 9f);
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(720, 540);
+            ClientSize = new Size(720, 583);
             BackColor = Color.FromArgb(240, 240, 240);
             DoubleBuffered = true;
 
             // Title strip
             var top = new Panel { Location = new Point(0, 0), Size = new Size(720, 37), BackColor = Color.White };
             top.Paint += (s, e) => { using (var p = new Pen(BorderGray)) e.Graphics.DrawLine(p, 0, 36, 720, 36); };
-            top.Controls.Add(new Label { Text = "Klassen-Wachstum", Font = new Font("Segoe UI", 10f), Location = new Point(13, 9), AutoSize = true });
+            top.Controls.Add(new Label { Text = "Level-Up-Chancen", Font = new Font("Segoe UI", 10f), Location = new Point(13, 9), AutoSize = true });
             top.Controls.Add(new Label { Text = "Level-Up-Chancen pro Wert", ForeColor = Gray, TextAlign = ContentAlignment.MiddleRight, Location = new Point(420, 9), Size = new Size(287, 20) });
             Controls.Add(top);
 
-            // Class list
-            Controls.Add(new Label { Text = "Klasse wählen", Font = new Font("Segoe UI", 9f, FontStyle.Bold), Location = new Point(12, 50), AutoSize = true });
+            // Charaktere | Begleiter, then the list
+            modeActors = new RadioButton { Text = "Charaktere", Appearance = Appearance.Button, TextAlign = ContentAlignment.MiddleCenter, Location = new Point(13, 46), Size = new Size(80, 26), Checked = true };
+            modePets = new RadioButton { Text = "Begleiter", Appearance = Appearance.Button, TextAlign = ContentAlignment.MiddleCenter, Location = new Point(93, 46), Size = new Size(80, 26) };
+            modeActors.CheckedChanged += (s, e) => { if (modeActors.Checked) SetMode("actors", -1); };
+            modePets.CheckedChanged += (s, e) => { if (modePets.Checked) SetMode("pets", -1); };
+            Controls.Add(modeActors);
+            Controls.Add(modePets);
             list = new ListBox
             {
-                Location = new Point(13, 70), Size = new Size(160, 457), IntegralHeight = false,
+                Location = new Point(13, 78), Size = new Size(160, 492), IntegralHeight = false,
                 DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 22, BorderStyle = BorderStyle.FixedSingle
             };
             list.DrawItem += DrawClassItem;
@@ -175,14 +185,15 @@ namespace XpAttributes
             Controls.Add(list);
 
             // Content panel
-            var content = new Panel { Location = new Point(186, 48), Size = new Size(521, 479), BackColor = Color.White };
+            var content = new Panel { Location = new Point(186, 48), Size = new Size(521, 522), BackColor = Color.White };
             content.Paint += (s, e) =>
             {
                 using (var p = new Pen(BorderGray)) e.Graphics.DrawRectangle(p, 0, 0, content.Width - 1, content.Height - 1);
                 using (var p = new Pen(LineGray))
                 {
                     e.Graphics.DrawLine(p, 14, 72, 507, 72);
-                    for (int i = 1; i <= Stats.Length; i++) e.Graphics.DrawLine(p, 14, 72 + i * 43, 507, 72 + i * 43);
+                    int n = section == "pets" ? Stats.Length : Stats.Length - 1;
+                    for (int i = 1; i <= n; i++) e.Graphics.DrawLine(p, 14, 72 + i * 43, 507, 72 + i * 43);
                 }
                 DrawLegend(e.Graphics);
             };
@@ -210,6 +221,7 @@ namespace XpAttributes
                 int y = 72 + i * 43;   // row top
                 int cy = y + 22;       // row centre
                 var r = new Row { Stat = st };
+                int before = content.Controls.Count;
                 var shortLbl = new Label { Text = st.Short, Font = bold, Location = new Point(13, cy - 9), AutoSize = true };
                 content.Controls.Add(shortLbl);
                 int sw = TextRenderer.MeasureText(st.Short, bold).Width;
@@ -225,6 +237,7 @@ namespace XpAttributes
                 content.Controls.Add(r.Bar);
                 r.Avg = new Label { Font = new Font("Segoe UI", 9f, FontStyle.Bold), Location = new Point(430, cy - 9), Size = new Size(77, 18), TextAlign = ContentAlignment.MiddleRight };
                 content.Controls.Add(r.Avg);
+                for (int k = before; k < content.Controls.Count; k++) r.All.Add(content.Controls[k]);
                 var row = r;
                 foreach (var pb in new[] { r.P1, r.P2 })
                 {
@@ -235,6 +248,8 @@ namespace XpAttributes
                 }
                 rows.Add(r);
             }
+            foreach (var r in rows)
+                if (PetOnly(r.Stat)) foreach (var c in r.All) c.Visible = false;   // characters first
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -280,7 +295,7 @@ namespace XpAttributes
 
         void DrawLegend(Graphics g)
         {
-            int y = 444;
+            int y = 72 + Stats.Length * 43 + 28;
             var f = new Font("Segoe UI", 8.25f);
             using (var b = new SolidBrush(Color.FromArgb(85, 85, 85))) g.FillRectangle(b, 14, y, 11, 11);
             TextRenderer.DrawText(g, "+2", f, new Point(30, y - 2), Gray);
@@ -294,37 +309,67 @@ namespace XpAttributes
 
         // ------------------------------------------------------------------ data
 
-        /// <summary>Fills the class list from Classes.rxdata and selects a class (keeps the current one if id &lt; 1).</summary>
-        public void ShowClasses(int selectId)
+        /// <summary>Called when the Classes tab of the Database is shown: refreshes the list (classes no longer matter).</summary>
+        public void ShowClasses(int unused)
+        {
+            ShowList(-1);
+        }
+
+        /// <summary>Shows the Begleiter list with one Begleiter selected (from the Pets window).</summary>
+        public void ShowPet(int petId)
+        {
+            if (!modePets.Checked) modePets.Checked = true;   // calls SetMode
+            SetMode("pets", petId);
+        }
+
+        void SetMode(string sec, int selectId)
+        {
+            if (section != sec) classId = -1;
+            section = sec;
+            foreach (var r in rows)
+                if (PetOnly(r.Stat)) foreach (var c in r.All) c.Visible = sec == "pets";
+            Invalidate(true);
+            ShowList(selectId);
+        }
+
+        /// <summary>Fills the list with the characters (Actors.rxdata) or the Begleiter (Pets database).</summary>
+        void ShowList(int selectId)
         {
             var p = ctl.Project;
             if (p == null) return;
             if (selectId < 1) selectId = classId;
-            var classes = p.List("classes");
-            bool same = classes.Count == list.Items.Count;
-            for (int i = 0; same && i < classes.Count; i++)
+            var entries = section == "pets" ? p.Pets() : p.List("actors");
+            bool same = entries.Count == list.Items.Count;
+            for (int i = 0; same && i < entries.Count; i++)
             {
                 var it = (ClassItem)list.Items[i];
-                same = it.Id == classes[i].Id && it.Name == classes[i].Name;
+                same = it.Id == entries[i].Id && it.Name == entries[i].Name;
             }
             if (!same)
             {
                 list.BeginUpdate();
                 list.Items.Clear();
-                foreach (var c in classes) list.Items.Add(new ClassItem { Id = c.Id, Name = c.Name });
+                foreach (var c in entries) list.Items.Add(new ClassItem { Id = c.Id, Name = c.Name });
                 list.EndUpdate();
+            }
+            bool any = list.Items.Count > 0;
+            foreach (var r in rows) { r.P1.Enabled = r.P2.Enabled = any; }
+            if (!any)
+            {
+                classId = -1;
+                header.Invalidate();
+                return;
             }
             int index = 0;
             for (int i = 0; i < list.Items.Count; i++) if (((ClassItem)list.Items[i]).Id == selectId) index = i;
-            if (list.Items.Count == 0) return;
             if (list.SelectedIndex != index) list.SelectedIndex = index;
             else if (!same || classId != selectId) LoadClass(((ClassItem)list.Items[index]).Id);
         }
 
-        public static int Stored(AttrConfig c, int id, GrowthStat s, int which)
+        public static int Stored(AttrConfig c, string sec, int id, GrowthStat s, int which)
         {
             double def = which == 1 ? s.P1 : s.P2;
-            return (int)Math.Max(0, Math.Min(100, Math.Round(c.D(Section, id, s.Key + (which == 1 ? "_p1" : "_p2"), def))));
+            return (int)Math.Max(0, Math.Min(100, Math.Round(c.D(sec, id, s.Key + (which == 1 ? "_p1" : "_p2"), def))));
         }
 
         void LoadClass(int id)
@@ -337,8 +382,8 @@ namespace XpAttributes
             {
                 foreach (var r in rows)
                 {
-                    r.P1.Box.Text = Stored(p.Config, id, r.Stat, 1).ToString(CultureInfo.InvariantCulture);
-                    r.P2.Box.Text = Stored(p.Config, id, r.Stat, 2).ToString(CultureInfo.InvariantCulture);
+                    r.P1.Box.Text = Stored(p.Config, section, id, r.Stat, 1).ToString(CultureInfo.InvariantCulture);
+                    r.P2.Box.Text = Stored(p.Config, section, id, r.Stat, 2).ToString(CultureInfo.InvariantCulture);
                     UpdateRow(r);
                 }
             }
@@ -374,8 +419,9 @@ namespace XpAttributes
             bool ok = UpdateRow(r);
             var p = ctl.Project;
             if (p == null || classId < 1 || !ok) return;   // rows over 100 % are not saved
-            p.Config.Set(Section, classId, r.Stat.Key + "_p1", r.P1.Value);
-            p.Config.Set(Section, classId, r.Stat.Key + "_p2", r.P2.Value);
+            if (PetOnly(r.Stat) && section != "pets") return;
+            p.Config.Set(section, classId, r.Stat.Key + "_p1", r.P1.Value);
+            p.Config.Set(section, classId, r.Stat.Key + "_p2", r.P2.Value);
             ctl.ScheduleSave();
         }
 
@@ -383,7 +429,13 @@ namespace XpAttributes
         {
             var p = ctl.Project;
             if (p == null || classId < 1) return;
-            p.Config.Clear(Section, classId);
+            // back to the default chances (the entry's other values stay)
+            foreach (var st in Stats)
+            {
+                if (PetOnly(st) && section != "pets") continue;
+                p.Config.Set(section, classId, st.Key + "_p1", st.P1);
+                p.Config.Set(section, classId, st.Key + "_p2", st.P2);
+            }
             LoadClass(classId);
             ctl.ScheduleSave();
         }

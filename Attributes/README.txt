@@ -43,20 +43,38 @@ values; "Reset to defaults" removes them again.
 
 Level 1 value <= max level value, Level <= Max level: the field you change wins.
 
-Klassen-Wachstum (Classes tab)
+Level-Up-Chancen (Classes tab)
 ------------------------------
-With the Classes tab open, a 720x540 window "Klassen-Wachstum" docks to the right
-of the Database. Per class and stat (KP, SP, Str, Mg, Spd, Luck, Def, Res):
+With the Classes tab open, a 720x583 window "Level-Up-Chancen" docks to the right
+of the Database. At the top: "Charaktere" (every actor) or "Begleiter" (every pet).
+Per character / Begleiter and stat (KP, SP, Str, Mg, Spd, Luck, Def, Res; Begleiter
+also Int = Intelligenz):
   +1 Chance  p1 (0 - 100 %)   +2 Chance  p2 (0 - 100 %)   p1 + p2 <= 100
 On every level-up the game rolls once per stat, r = rand(100):
-  r < p2 -> +2,  r < p2 + p1 -> +1,  otherwise +0   (chances of the current class)
-Stat = level 1 value + all gains, capped by the actor's max level value and by
+  r < p2 -> +2,  r < p2 + p1 -> +1,  otherwise +0
+Stat = level 1 value + all gains, capped by the max level value and by
 HP 10000 / SP 1000 / others 100 (RPG Maker XP still shows at most 9999 HP/SP).
 Rows over 100 % turn red and are not saved. "Zurücksetzen" = defaults:
-KP 60/30, SP 50/10, Str 45/10, Mg 20/0, Spd 40/5, Luck 30/5, Def 40/10, Res 20/0.
+KP 60/30, SP 50/10, Str 45/10, Mg 20/0, Spd 40/5, Luck 30/5, Def 40/10, Res 20/0, Int 20/0.
+Until v2.6 the chances were per class. The first time this editor opens a project,
+every character gets the chances of actor 1's class (done once). Characters without
+own chances (old data) still use their class's.
 Only actors edited on the Actors page grow this way; Crtr, CrtD and Move stay at
 their level 1 value. Actors starting above level 1 get their earlier level-ups
 rolled at the start. Gains are kept in the save file and on level-downs.
+
+Pets – Begleiter ("Pets…" button at the top of the panel)
+---------------------------------------------------------
+RPG Maker's Database can't get a new tab, so the Begleiter database is its own window:
+list on the left (New / Delete), on the right: Name, Max level (100 EXP per level-up),
+map and battle graphic, Level 1 / Max level values of HP, SP, Str, Mg, Crtr, CrtD, Spd,
+Luck, Def, Res, Move and Intelligenz (no effect yet), the "Level-up chances…" button,
+and "Skills to learn" (level + skill, like the Classes tab).
+Graphics: Graphics/PetWalk (map sheet, 4 x 4 frames like Characters) and
+Graphics/PetBattlers (battle picture). RPG Maker's Import Manager doesn't know these
+folders: copy the PNG files in with Explorer ("Open graphics folders"), then "Reload lists".
+2x files for Hires mode go to Hires/Graphics/PetWalk and Hires/Graphics/PetBattlers.
+System page: "All Begleiter available (test)" makes every Begleiter usable in the game.
 
 
 1. Start the editor together with RPG Maker XP (once)

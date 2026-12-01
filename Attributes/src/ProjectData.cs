@@ -40,8 +40,10 @@ namespace XpAttributes
     {
         public const string FileName = "Attributes.rxdata";
         public const string OldFileName = "CritConfig.rxdata";
-        // "classes": level-up growth per class, { id => { "hp_p1" => 60.0, "hp_p2" => 30.0, ... } } (see ClassGrowthForm)
-        public static readonly string[] Sections = { "actors", "enemies", "weapons", "armors", "states", "skills", "classes" };
+        // Level-up chances ("hp_p1" => 60.0, "hp_p2" => 30.0, ...) are stored per actor ("actors") and per Begleiter
+        // ("pets"); "classes" holds the old per-class chances (only read once for the migration, see Project).
+        // "pets": the Begleiter database (name, max_level, stats, walk / battler graphic, learnings, chances).
+        public static readonly string[] Sections = { "actors", "enemies", "weapons", "armors", "states", "skills", "classes", "pets" };
 
         static readonly Dictionary<string, string[]> OldKeys = new Dictionary<string, string[]>
         {
@@ -53,7 +55,7 @@ namespace XpAttributes
             { "skills",  new[] { "can_crit", "crit_rate", "crit_damage" } },
         };
         static readonly HashSet<string> BoolKeys = new HashSet<string> { "can_crit", "range_custom", "aoe", "friendly_fire" };
-        static readonly HashSet<string> StringKeys = new HashSet<string> { "name" };
+        static readonly HashSet<string> StringKeys = new HashSet<string> { "name", "walk", "battler", "learnings" };
 
         public readonly Dictionary<string, Dictionary<int, Dictionary<string, object>>> Data =
             new Dictionary<string, Dictionary<int, Dictionary<string, object>>>();
@@ -63,6 +65,8 @@ namespace XpAttributes
         public string RateName = "Crit Rate";
         public string DamageName = "Crit Damage";
         public double MaxCritDamage = 0;                   // 0 = no limit
+        public bool AllPets = false;                       // test: every Begleiter of the database is available
+        public bool GrowthPerActor = false;                // level-up chances moved from classes to actors (done once)
 
         public AttrConfig()
         {
@@ -193,6 +197,10 @@ namespace XpAttributes
                 o = st.Get("damage_name");
                 if (o != null) c.DamageName = o.ToString();
                 c.MaxCritDamage = Num(st.Get("max_crit_damage"));
+                o = st.Get("all_pets");
+                if (o is bool) c.AllPets = (bool)o;
+                o = st.Get("growth_per_actor");
+                if (o is bool) c.GrowthPerActor = (bool)o;
             }
             return c;
         }
@@ -230,6 +238,8 @@ namespace XpAttributes
             st.Add("rate_name", RateName);
             st.Add("damage_name", DamageName);
             st.Add("max_crit_damage", MaxCritDamage);
+            st.Add("all_pets", AllPets);
+            st.Add("growth_per_actor", GrowthPerActor);
             root.Add("settings", st);
 
             string path = Path.Combine(dataDir, FileName);
@@ -259,6 +269,41 @@ namespace XpAttributes
             Dir = Path.GetFullPath(dir.TrimEnd('\\', '/'));
             Config = AttrConfig.Load(DataDir);
             ReloadNames();
+            MigrateGrowth();
+        }
+
+        /// <summary>
+        /// One time: level-up chances move from the classes to the characters. Every character gets the
+        /// chances of actor 1's (Sascha's) class; characters that already have their own keep them.
+        /// </summary>
+        void MigrateGrowth()
+        {
+            var c = Config;
+            if (c.GrowthPerActor) return;
+            var actors = List("actors");
+            if (actors.Count == 0) return;
+            var first = actors[0];
+            int cls = (int)c.D("actors", first.Id, "class_id", first.ClassId);
+            foreach (var a in actors)
+                foreach (var st in ClassGrowthForm.Stats)
+                    foreach (string suf in new[] { "_p1", "_p2" })
+                    {
+                        if (ClassGrowthForm.PetOnly(st) || c.Has("actors", a.Id, st.Key + suf)) continue;
+                        double def = suf == "_p1" ? st.P1 : st.P2;
+                        c.Set("actors", a.Id, st.Key + suf, c.D("classes", cls, st.Key + suf, def));
+                    }
+            c.GrowthPerActor = true;
+            try { c.Save(DataDir); } catch { }
+        }
+
+        /// <summary>Begleiter of the Pets database, sorted by id.</summary>
+        public List<DbEntry> Pets()
+        {
+            var l = new List<DbEntry>();
+            var ids = new List<int>(Config.Data["pets"].Keys);
+            ids.Sort();
+            foreach (int id in ids) l.Add(new DbEntry { Id = id, Name = Config.S("pets", id, "name", "") });
+            return l;
         }
 
         public string Name { get { return Path.GetFileName(Dir); } }

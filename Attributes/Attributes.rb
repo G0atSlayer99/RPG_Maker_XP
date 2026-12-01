@@ -1,5 +1,5 @@
 #==============================================================================
-# ** Attributes  v2.6
+# ** Attributes  v2.7
 #------------------------------------------------------------------------------
 #  Extra database attributes, edited with AttributesEditor.exe (the panel that
 #  opens next to the Database window) and stored in Data/Attributes.rxdata.
@@ -12,10 +12,11 @@
 #    Luck -> DEX   Def -> added to PDEF   Res -> added to MDEF
 #    Crtr / CrtD -> Crit Rate / Crit Damage   Move -> FE Tactics move points
 #  Each attribute has a level 1 value and a max level value.
-#  HP, SP, Str, Mg, Spd, Luck, Def and Res grow with the class growth
-#  ("Klassen-Wachstum" window, Classes tab): on every level-up one roll per
-#  stat, r = rand(100): r < p2 -> +2, r < p2 + p1 -> +1, otherwise +0, with the
-#  chances of the actor's current class. Value = level 1 value + all gains,
+#  HP, SP, Str, Mg, Spd, Luck, Def and Res grow with the level-up chances
+#  ("Level-Up-Chancen" window, Classes tab; per character since v2.7, before
+#  per class): on every level-up one roll per stat, r = rand(100): r < p2 ->
+#  +2, r < p2 + p1 -> +1, otherwise +0. Characters without own chances still
+#  use their class's (old data). Value = level 1 value + all gains,
 #  capped by the actor's max level value and by HP 10000, SP 1000, others 100
 #  (RPG Maker XP itself still limits MaxHP / MaxSP to 9999). The gains are
 #  kept in the actor (and save file); level-downs keep them.
@@ -203,23 +204,38 @@ module Attributes
     "spd" => 100, "luck" => 100, "def" => 100, "res" => 100
   }
   #--------------------------------------------------------------------------
-  # * [+1 chance, +2 chance] in % of a class for a stat
+  # * [+1 chance, +2 chance] in % for a stat (v2.7: per character / per
+  #   Begleiter, set in the "Level-Up-Chancen" window). section "actors" or
+  #   "pets"; class_id: fallback for old data without own chances.
   #--------------------------------------------------------------------------
-  def self.class_growth(class_id, key)
+  def self.growth(section, id, key, class_id = nil)
     d = GROWTH_DEFAULT[key] || [0, 0]
-    p2 = [[get("classes", class_id, key + "_p2", d[1]).to_i, 0].max, 100].min
-    p1 = [[get("classes", class_id, key + "_p1", d[0]).to_i, 0].max, 100 - p2].min
+    if set?(section, id, key + "_p1") or set?(section, id, key + "_p2") or class_id == nil
+      p2 = get(section, id, key + "_p2", d[1])
+      p1 = get(section, id, key + "_p1", d[0])
+    else
+      p2 = get("classes", class_id, key + "_p2", d[1])
+      p1 = get("classes", class_id, key + "_p1", d[0])
+    end
+    p2 = [[p2.to_i, 0].max, 100].min
+    p1 = [[p1.to_i, 0].max, 100 - p2].min
     return [p1, p2]
   end
+  # old name (class chances), kept for other scripts
+  def self.class_growth(class_id, key)
+    return growth("classes", class_id, key)
+  end
   #--------------------------------------------------------------------------
-  # * One level-up roll: 0, 1 or 2
+  # * One level-up roll with [+1 chance, +2 chance]: 0, 1 or 2
   #--------------------------------------------------------------------------
-  def self.roll_growth(class_id, key)
-    g = class_growth(class_id, key)
+  def self.roll(g)
     r = rand(100)
     return 2 if r < g[1]
     return 1 if r < g[1] + g[0]
     return 0
+  end
+  def self.roll_growth(class_id, key)
+    return roll(class_growth(class_id, key))
   end
   #--------------------------------------------------------------------------
   # * Enemies edited in the panel
@@ -591,7 +607,7 @@ class Game_Actor < Game_Battler
       for key in Attributes::GROWTH_KEYS
         base = Attributes.actor_value(@actor_id, key, @level)
         have = base + attr_growth[key].to_i
-        gain = [Attributes.roll_growth(@class_id, key), growth_cap(key) - have].min
+        gain = [Attributes.roll(Attributes.growth("actors", @actor_id, key, @class_id)), growth_cap(key) - have].min
         next if gain <= 0
         attr_growth[key] = attr_growth[key].to_i + gain
         @last_growth[key] = @last_growth[key].to_i + gain

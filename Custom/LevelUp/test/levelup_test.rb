@@ -148,9 +148,10 @@ begin
     end
   end
   a = edited[0]
-  # class values for the test actor: Str always +2, Mg never, Spd always +1
-  cfg["classes"][a.class_id] = { "str_p1" => 0, "str_p2" => 100, "mg_p1" => 0, "mg_p2" => 0,
-                                 "spd_p1" => 100, "spd_p2" => 0 }
+  # level-up chances of the test actor (per character since Attributes v2.7):
+  # Str always +2, Mg never, Spd always +1
+  cfg["actors"][a.id].update({ "str_p1" => 0, "str_p2" => 100, "mg_p1" => 0, "mg_p2" => 0,
+                               "spd_p1" => 100, "spd_p2" => 0 })
   keys = ["hp", "sp", "str", "mg", "spd", "luck", "def", "res"]
 
   #=== 1 per-level log ========================================================
