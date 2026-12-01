@@ -183,6 +183,9 @@ module FE_Config
   TEXT_CANCEL   = "Cancel"
   TEXT_PLAYER   = "Player Phase"
   TEXT_ENEMY    = "Enemy Phase"
+  TEXT_PET      = "Begleiter"          # command + phase banner (script "Pets")
+  PET_NEAR      = 3      # "Bleib in der Nähe": tiles a Begleiter stays from its squad
+  PET_HIDDEN_FACTOR = 0.4  # enemies value a hiding Begleiter this much (prefer others)
   TEXT_VICTORY  = "Victory!"
   TEXT_DEFEAT   = "Defeat..."
 end
@@ -207,11 +210,12 @@ module FE_Squad
     return list
   end
   def members(group_index, ids)
-    list = ids[0, FE_Config::SQUAD_BATTLE_SIZE].collect { |id| $game_actors[id] }
-    # Begleiter (pet) spot: it joins the unit and its fights once it exists
-    pet = companion(group_index)
-    list.push(pet) if pet != nil
-    return list
+    return ids[0, FE_Config::SQUAD_BATTLE_SIZE].collect { |id| $game_actors[id] }
+  end
+  # Begleiter of a squad that can go on the map (script "Pets"; KP above 0)
+  def pet(group_index)
+    p = companion(group_index)
+    return (p != nil and !p.dead?) ? p : nil
   end
   def companion(group_index)
     return nil unless $game_party.respond_to?(:menu_companion)
@@ -385,6 +389,7 @@ module FE_Draw
     return b.name + " Lvl. " + b.level.to_s
   end
   def team_color(unit)
+    return Color.new(150, 230, 160) if unit.pet?
     return unit.player? ? Color.new(140, 190, 255) : Color.new(255, 130, 130)
   end
   def draw_bar(bmp, x, y, w, cur, max, h = 6, col = nil)
@@ -480,10 +485,11 @@ module FE_Reward
   #   wiped: enemy units that were wiped out completely
   #--------------------------------------------------------------------------
   def self.give(unit, killed, wiped)
-    return nil if unit == nil or !unit.actor?
+    return nil if unit == nil or !(unit.actor? or unit.pet?)
     exp = killed.inject(0) { |t, e| t + e.exp }
     rows = []
     unit.members.each do |m|
+      m.exp_list if m.respond_to?(:exp_list)   # Begleiter: EXP table for the panel
       r = { "actor" => m, "exp0" => m.exp, "lv0" => m.level, "dead" => m.dead?, "gain" => 0 }
       if exp > 0 and !m.dead? and !m.cant_get_exp?
         m.exp += exp
@@ -822,6 +828,8 @@ end
 class Game_FEUnit < Game_Character
   attr_reader   :members, :team, :size
   attr_accessor :acted, :sprite, :hp_bar
+  attr_accessor :pet_unit   # squad: its Begleiter's unit on the map
+  attr_accessor :owner      # Begleiter unit: the squad it belongs to
   attr_writer   :opacity, :direction
 
   # members: the battlers in this stack (Game_Actor or Game_FEEnemy).
@@ -839,6 +847,10 @@ class Game_FEUnit < Game_Character
     if actor?
       @character_name = battler.character_name
       @character_hue  = battler.character_hue
+    elsif pet?
+      @character_name = battler.character_name
+      @character_hue  = 0
+      @character_name = FE_Config::DEFAULT_ENEMY_CHARSET[0] if @character_name == ""
     else
       cs = FE_Config::ENEMY_CHARSET[battler.id]
       cs = [battler.battler_name, battler.battler_hue] if cs == nil
@@ -880,6 +892,8 @@ class Game_FEUnit < Game_Character
   end
 
   def actor?;  return @members[0].is_a?(Game_Actor);       end
+  # Begleiter (script "Pets"): allied unit (team :player) moved by the AI
+  def pet?;    return (defined?(Game_Pet) != nil and @members[0].is_a?(Game_Pet)); end
   def player?; return @team == :player;                    end
   def dead?;   return @members.find { |m| !m.dead? } == nil; end
   def idle=(b); @step_anime = b;                           end
@@ -929,6 +943,7 @@ class Game_FEUnit < Game_Character
   end
 
   def range
+    return FE_Config::DEFAULT_RANGE if pet?
     if actor?
       return FE_Config::WEAPON_RANGE[battler.weapon_id] || FE_Config::DEFAULT_RANGE
     end
@@ -943,7 +958,7 @@ class Game_FEUnit < Game_Character
   #--- Magic ------------------------------------------------------------------
   # Map-usable skills this unit knows (RPG::Skill objects).
   def skills
-    if actor?
+    if actor? or pet?
       ids = battler.skills
     elsif FE_Config::ENEMY_MAGIC
       ids = []
@@ -1447,6 +1462,7 @@ class Scene_FEBattle
         i += 1
       end
       add_unit(Game_FEUnit.new(list, :player, ev.x, ev.y))
+      deploy_pet(@units[-1], g) if FE_Squad.enabled?
       list.each do |a|
         @lord_deployed = true if a.id == FE_Config::LORD_ACTOR_ID
         @main_deployed = true if a.id == FE_Config::MAIN_ACTOR_ID
@@ -1485,6 +1501,41 @@ class Scene_FEBattle
       j += 1
     end
     return true
+  end
+
+  # The squad's Begleiter (script "Pets") on a free tile next to it
+  def deploy_pet(squad, group_index)
+    pet = FE_Squad.pet(group_index)
+    return if pet == nil
+    spot = free_spot_near(squad)
+    return if spot == nil
+    pu = Game_FEUnit.new([pet], :player, spot[0], spot[1])
+    pu.owner = squad
+    squad.pet_unit = pu
+    add_unit(pu)
+  end
+
+  # Nearest walkable tile (from the unit, at most 4 steps) that no unit covers
+  def free_spot_near(unit)
+    start = [unit.x, unit.y]
+    seen = { start => 0 }
+    queue = [start]
+    while !queue.empty?
+      cur = queue.shift
+      d = seen[cur]
+      if d > 0 and unit_at(cur[0], cur[1]) == nil
+        return cur
+      end
+      next if d >= 4
+      DIRS.each_with_index do |dir, i|
+        next if @pass[cur[0], cur[1]] & (1 << i) == 0
+        nk = [cur[0] + dir[1], cur[1] + dir[2]]
+        next if seen[nk] != nil
+        seen[nk] = d + 1
+        queue.push(nk)
+      end
+    end
+    return nil
   end
 
   # The real actor plus temporary copies (deep copies: own HP/SP/states).
@@ -1576,6 +1627,7 @@ class Scene_FEBattle
     @cursor.opacity = 160 + (@frame % 40 < 20 ? @frame % 20 : 20 - @frame % 20) * 4
     @command_window.update if @command_window != nil
     @list_window.update if @list_window != nil
+    @order_window.update if @order_window != nil
   end
 
   def wait(frames)
@@ -1643,7 +1695,7 @@ class Scene_FEBattle
   end
 
   def refresh_info
-    if @state == :free or @state == :move
+    if @state == :free or @state == :move or @state == :pet_order
       @info_window.unit = unit_at(@cx, @cy)
       @info_window.x = tile_sx(@cx) < 320 ? 640 - @info_window.width : 0
     else
@@ -1943,7 +1995,7 @@ class Scene_FEBattle
   end
 
   def ready_units
-    return @units.select { |u| u.player? and !u.acted }
+    return @units.select { |u| u.player? and !u.pet? and !u.acted }
   end
 
   def end_player_phase
@@ -1952,9 +2004,116 @@ class Scene_FEBattle
     @shown_enemy = nil
     @state = :busy
     refresh_info
+    run_pet_phase
+    return if @ended
     run_enemy_phase
     return if @ended
     start_player_phase
+  end
+
+  #--------------------------------------------------------------------------
+  # * Begleiter phase: every Begleiter acts by its order (the player watches)
+  #--------------------------------------------------------------------------
+  def run_pet_phase
+    list = @units.select { |u| u.pet? }
+    return if list.empty?
+    show_banner(FE_Config::TEXT_PET, Color.new(150, 230, 160))
+    list.each do |u|
+      next unless @units.include?(u)
+      next if u.acted                     # asleep / paralyzed
+      pet_act(u)
+      return if check_battle_end
+    end
+  end
+
+  def pet_owner(u)
+    o = u.owner
+    return (o != nil and @units.include?(o)) ? o : nil
+  end
+
+  def tile_dist(u, k, t)
+    return FE_Grid.span(k[0], k[1], u.size, t.x, t.y, t.size)[0]
+  end
+
+  # Angreifen: best target (weakened / near its squad), map spells too.
+  # Bleib in der Nähe: stays within PET_NEAR tiles of its squad; attacks
+  #   enemies next to its squad, may cast spells.
+  # Bleib im Hintergrund: moves away from enemies, never starts a fight.
+  def pet_act(u)
+    @cx = u.x
+    @cy = u.y
+    center_camera(u.x, u.y)
+    wait_camera
+    wait(6)
+    start = [u.x, u.y]
+    r = search(u, u.move_points)
+    best = r[0]
+    prev = r[1]
+    stands = dest_keys(u, best, r[2])
+    owner = pet_owner(u)
+    case u.battler.order
+    when :hide
+      goal = hide_spot(u, stands, best, owner)
+      move_along(u, build_path(prev, start, goal)) if goal != nil and goal != start
+    when :near
+      if owner != nil
+        near = stands.select { |k| tile_dist(u, k, owner) <= FE_Config::PET_NEAR }
+        stands = near.empty? ? [start] : near
+      end
+      @pet_near_owner = owner
+      plan = best_action(u, stands, best)
+      @pet_near_owner = nil
+      if plan != nil
+        do_plan(u, plan, prev, start)
+      elsif owner != nil
+        goal = stands.sort_by { |k| [tile_dist(u, k, owner), best[k] || 0] }[0]
+        move_along(u, build_path(prev, start, goal)) if goal != nil and goal != start
+      end
+    else
+      plan = best_action(u, stands, best)
+      if plan != nil
+        do_plan(u, plan, prev, start)
+      else
+        move_along(u, approach_path(u, u.move_points))
+      end
+    end
+    wait(6)
+  end
+
+  def do_plan(u, plan, prev, start)
+    move_along(u, build_path(prev, start, plan[0]))
+    if plan[2] == nil
+      run_combat(u, plan[1])
+    elsif plan[1].is_a?(Array)            # area of effect: plan[1] = center tile
+      run_ability(u, plan[2], nil, plan[1])
+    else
+      run_ability(u, plan[2], plan[1])
+    end
+  end
+
+  # Tile as far from the enemies as possible (and not far from its squad)
+  def hide_spot(u, stands, best, owner)
+    foes = @units.select { |o| o.team != u.team }
+    return nil if stands.empty?
+    return stands.sort_by { |k|
+      near = foes.empty? ? 99 : foes.collect { |f| tile_dist(u, k, f) }.min
+      od = owner != nil ? tile_dist(u, k, owner) : 0
+      [-(near * 10 - od), best[k] || 0]
+    }[0]
+  end
+
+  # Extra value for a Begleiter's target: weakened ones and ones near its squad
+  def pet_bias(u, t)
+    return 0 if t == nil
+    sc = (100 - t.hp_rate) * 0.3
+    o = pet_owner(u)
+    sc -= FE_Grid.span(t.x, t.y, t.size, o.x, o.y, o.size)[0] * 2 if o != nil
+    return sc
+  end
+
+  # Enemies prefer targets that are not hiding
+  def hidden_pet?(t)
+    return (t.is_a?(Game_FEUnit) and t.pet? and t.battler.order == :hide)
   end
 
   def run_enemy_phase
@@ -1993,6 +2152,7 @@ class Scene_FEBattle
     when :target then input_target
     when :area   then input_area
     when :menu   then input_menu
+    when :pet_order then input_pet_order
     end
   end
 
@@ -2013,11 +2173,11 @@ class Scene_FEBattle
       set_cursor(nxt.x, nxt.y)
     elsif Input.trigger?(Input::C)
       u = unit_at(@cx, @cy)
-      if u != nil and u.player? and !u.acted
+      if u != nil and u.player? and !u.pet? and !u.acted
         $game_system.se_play($data_system.decision_se)
         @shown_enemy = nil
         select_unit(u)
-      elsif u != nil and !u.player?
+      elsif u != nil and (!u.player? or u.pet?)
         $game_system.se_play($data_system.decision_se)
         if @shown_enemy == u
           @shown_enemy = nil
@@ -2075,8 +2235,10 @@ class Scene_FEBattle
 
   def open_action_menu
     @targets = targets_from(@sel, @sel.x, @sel.y)
-    open_command([FE_Config::TEXT_ATTACK, FE_Config::TEXT_MAGIC,
-                  FE_Config::TEXT_ITEM, FE_Config::TEXT_WAIT])
+    @action_items = [FE_Config::TEXT_ATTACK, FE_Config::TEXT_MAGIC, FE_Config::TEXT_ITEM]
+    @action_items.push(FE_Config::TEXT_PET) if squad_pet(@sel) != nil
+    @action_items.push(FE_Config::TEXT_WAIT)
+    open_command(@action_items)
     @command_window.disable_item(0) if @targets.empty?
     @command_window.disable_item(1) unless magic_available?(@sel)
     @command_window.disable_item(2) unless items_available?(@sel)
@@ -2139,6 +2301,11 @@ class Scene_FEBattle
         hide_command
         open_list(mode)
       else
+        if @action_items != nil and @action_items[@command_window.index] == FE_Config::TEXT_PET
+          $game_system.se_play($data_system.decision_se)
+          open_pet_orders
+          return
+        end
         $game_system.se_play($data_system.decision_se)
         close_command
         finish_unit(@sel)
@@ -2157,6 +2324,55 @@ class Scene_FEBattle
   def hide_command
     @command_window.visible = false
     @command_window.active = false
+  end
+
+  #--- Begleiter orders (command "Begleiter") ---------------------------------
+  # The squad's Begleiter unit, if it is still on the map
+  def squad_pet(u)
+    return nil if u == nil
+    pu = u.pet_unit
+    return (pu != nil and @units.include?(pu)) ? pu : nil
+  end
+
+  # Order list; the Begleiter's tile is highlighted and its info shown
+  def open_pet_orders
+    pu = squad_pet(@sel)
+    return if pu == nil
+    hide_command
+    @order_window = Window_Command.new(240, Pets::ORDERS.collect { |o| Pets::ORDER_NAMES[o] })
+    @order_window.z = 320
+    @order_window.back_opacity = 220
+    @order_window.x = @command_window.x < 320 ? 16 : 640 - 240 - 16
+    @order_window.y = 16
+    @order_window.index = Pets::ORDERS.index(pu.battler.order) || 0
+    show_tiles(pu.tiles, [])
+    @state = :pet_order
+    @pet_order_unit = pu
+    set_cursor(pu.x, pu.y)
+    @info_window.x = @order_window.x < 320 ? 640 - @info_window.width : 0
+    @info_window.y = 480 - @info_window.height - 16 if @info_window.y < @order_window.y + @order_window.height
+  end
+
+  def input_pet_order
+    if Input.trigger?(Input::C)
+      $game_system.se_play($data_system.decision_se)
+      @pet_order_unit.battler.order = Pets::ORDERS[@order_window.index]
+      close_pet_orders
+    elsif Input.trigger?(Input::B)
+      $game_system.se_play($data_system.cancel_se)
+      close_pet_orders
+    end
+  end
+
+  def close_pet_orders
+    @order_window.dispose if @order_window != nil
+    @order_window = nil
+    @pet_order_unit = nil
+    clear_tiles
+    @state = :action
+    @info_window.y = 0
+    set_cursor(@sel.x, @sel.y)
+    show_command
   end
 
   def show_command
@@ -2461,7 +2677,11 @@ class Scene_FEBattle
     stands.each do |k|
       @units.each do |t|
         if t.team != u.team and u.can_attack_from?(k[0], k[1], t)
+          next if u.pet? and @pet_near_owner != nil and
+                  FE_Grid.span(t.x, t.y, t.size, @pet_near_owner.x, @pet_near_owner.y, @pet_near_owner.size)[0] > 1
           sc = attack_score(u, t, k) - best[k] * 0.01
+          sc += pet_bias(u, t) if u.pet?
+          sc *= FE_Config::PET_HIDDEN_FACTOR if !u.player? and hidden_pet?(t) and sc > 0
           if top == nil or sc > top
             top = sc
             pick = [k, t, nil]
@@ -2484,6 +2704,8 @@ class Scene_FEBattle
         skill_targets(u, s, k).each do |t|
           sc = skill_score(u, s, t, k)
           next if sc <= 0
+          sc += pet_bias(u, t) if u.pet? and FE_Spell.offensive?(s)
+          sc *= FE_Config::PET_HIDDEN_FACTOR if !u.player? and hidden_pet?(t)
           sc -= best[k] * 0.01 + s.sp_cost * 0.05
           if top == nil or sc > top
             top = sc
@@ -2550,8 +2772,10 @@ class Scene_FEBattle
     rmax = rng[1]
     n = u.size
     goal = nil
-    @units.each do |t|
-      next if t.team == u.team
+    foes_all = @units.select { |t| t.team != u.team }
+    seen_foes = foes_all.reject { |t| hidden_pet?(t) }   # prefer targets not hiding
+    seen_foes = foes_all if seen_foes.empty? or u.player?
+    seen_foes.each do |t|
       for x in (t.x - rmax - n + 1)..(t.x + t.size - 1 + rmax)
         for y in (t.y - rmax - n + 1)..(t.y + t.size - 1 + rmax)
           k = [x, y]
@@ -2812,6 +3036,7 @@ class Scene_FEBattle
     end
     u.opacity = 0
     @units.delete(u)
+    u.owner.pet_unit = nil if u.owner != nil and u.owner.pet_unit == u
     u.sprite.dispose
     dispose_hp_bar(u)
     @shown_enemy = nil if @shown_enemy == u
@@ -2827,7 +3052,7 @@ class Scene_FEBattle
       end_battle(2)
     elsif units_of(:enemy).empty?
       end_battle(0)
-    elsif units_of(:player).empty?
+    elsif @units.find { |u| u.player? and !u.pet? } == nil   # Begleiter alone don't hold the map
       end_battle(2)
     elsif @lord_deployed and
           @units.find { |u| u.player? and u.alive_members.find { |m| m.id == FE_Config::LORD_ACTOR_ID } } == nil
@@ -2860,6 +3085,10 @@ class Scene_FEBattle
       $game_map.need_refresh = true
     end
     $game_party.actors.each { |a| a.remove_states_battle }
+    if defined?(Pets)
+      $game_party.pets.each { |pt| pt.remove_states_battle }
+      Pets.revive_fallen if result == 0   # fallen Begleiter: back with 1 KP after a victory
+    end
     if FE_Config::REVIVE_AFTER
       $game_party.actors.each { |a| a.hp = 1 if a.dead? }
     end
@@ -2910,6 +3139,8 @@ class Scene_FEBattle
   def dispose_graphics
     close_command
     close_list
+    @order_window.dispose if @order_window != nil
+    @order_window = nil
     @units.each do |u|
       u.sprite.dispose
       dispose_hp_bar(u)

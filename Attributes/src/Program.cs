@@ -20,6 +20,7 @@ namespace XpAttributes
         readonly PanelForm panel;
         readonly ClassGrowthForm growth;
         PetsForm pets;
+        EventHelperForm scriptHelper;
         int lastDbClass = -1;
         readonly NotifyIcon tray;
         readonly System.Windows.Forms.Timer tick, saveTimer;
@@ -293,6 +294,7 @@ namespace XpAttributes
 
             if (pids.Length > 0) { seenEditor = true; lastSeen = DateTime.Now; }
             else if (seenEditor && !standalone && (DateTime.Now - lastSeen).TotalSeconds > 8) { Quit(); return; }
+            UpdateScriptHelper(pids);
 
             int pid;
             IntPtr h;
@@ -414,6 +416,23 @@ namespace XpAttributes
             }
         }
 
+        /// <summary>
+        /// The "Begleiter" helper next to RPG Maker's event command dialog "Script...": shown while that
+        /// dialog is open, hidden otherwise.
+        /// </summary>
+        void UpdateScriptHelper(int[] pids)
+        {
+            IntPtr edit;
+            IntPtr d = Win32.FindScriptDialog(pids, "#32770", out edit);
+            if (d == IntPtr.Zero)
+            {
+                if (scriptHelper != null && scriptHelper.Visible) { scriptHelper.Hide(); scriptHelper.Dialog = IntPtr.Zero; }
+                return;
+            }
+            if (scriptHelper == null || scriptHelper.IsDisposed) scriptHelper = new EventHelperForm(this) { Icon = panel.Icon };
+            scriptHelper.DockTo(d, edit);
+        }
+
         /// <summary>Opens the Pets (Begleiter) window next to the panel.</summary>
         public void ShowPets()
         {
@@ -506,6 +525,7 @@ namespace XpAttributes
             panel.Close();
             growth.Close();
             if (pets != null) pets.Close();
+            if (scriptHelper != null) scriptHelper.Close();
             ExitThread();
         }
     }
@@ -723,6 +743,29 @@ namespace XpAttributes
                     p.SaveConfig();
                     var c3 = AttrConfig.Load(p.DataDir);
                     log.AppendLine("reloaded: pet name=" + c3.S("pets", pid, "name", "?") + " hp_p1=" + c3.D("pets", pid, "hp_p1", -1) + " learnings=" + c3.S("pets", pid, "learnings", "?") + " growth_per_actor=" + c3.GrowthPerActor);
+
+                    // Event helper: a stand-in "Script" dialog with a multi-line box
+                    var fake = new Form { Text = "Script", StartPosition = FormStartPosition.Manual, Location = new Point(200, 200), Size = new Size(420, 300), ShowInTaskbar = false };
+                    var box = new TextBox { Multiline = true, Location = new Point(10, 10), Size = new Size(380, 200), Text = "$game_switches[1] = true" };
+                    fake.Controls.Add(box);
+                    fake.Show();
+                    Application.DoEvents();
+                    IntPtr fedit;
+                    IntPtr fd = Win32.FindScriptDialog(new[] { Process.GetCurrentProcess().Id }, null, out fedit);
+                    log.AppendLine("script dialog found=" + (fd == fake.Handle) + " box found=" + (fedit == box.Handle));
+                    var helper = new EventHelperForm(ctl);
+                    helper.DockTo(fd, fedit);
+                    Application.DoEvents();
+                    log.AppendLine("helper docked right of the dialog: " + (helper.Left >= fake.Right - 16) + " visible=" + helper.Visible + " line=" + helper.Line());
+                    helper.TestChoose(true, 5, false);
+                    helper.DoInsert();
+                    helper.TestChoose(false, 1, true);
+                    helper.DoInsert();
+                    log.AppendLine("script box now: " + box.Text.Replace("\r\n", " | ") + "   status: " + helper.StatusText);
+                    shot(helper, "event_helper.png");
+                    fake.Close();
+                    fd = Win32.FindScriptDialog(new[] { Process.GetCurrentProcess().Id }, null, out fedit);
+                    log.AppendLine("after closing: dialog found=" + (fd != IntPtr.Zero));
                 }
             }
             catch (Exception ex) { log.AppendLine("ERROR " + ex); }

@@ -200,6 +200,8 @@ module BattleUI
   def self.assign_slots
     $game_party.actors.each_with_index do |a, i|
       a.bui_slot = (i < [MAX_ACTORS, PARTY_SLOTS.size].min ? i : nil)
+      # a Begleiter (script "Pets") fights alone in the middle party slot
+      a.bui_slot = 1 if defined?(Game_Pet) and a.is_a?(Game_Pet)
     end
     $game_troop.enemies.each_with_index do |e, i|
       e.bui_slot = (i < ENEMY_SLOTS.size ? i : nil)
@@ -249,7 +251,7 @@ module BattleUI
   def self.base_slot_pos(b)
     i = b.bui_slot
     return nil if i == nil
-    return (b.is_a?(Game_Actor) ? PARTY_SLOTS[i] : ENEMY_SLOTS[i])
+    return (b.is_a?(Game_Enemy) ? ENEMY_SLOTS[i] : PARTY_SLOTS[i])
   end
 
   #--------------------------------------------------------------------------
@@ -1249,6 +1251,24 @@ class Game_Enemy
   end
 end
 
+# Begleiter (script "Pets") in the battle screen
+if defined?(Game_Pet)
+  class Game_Pet
+    def screen_x
+      v = BattleUI.on? ? BattleUI.screen_x(self) : nil
+      return v || 0
+    end
+    def screen_y
+      v = BattleUI.on? ? BattleUI.screen_y(self) : nil
+      return v || 0
+    end
+    def screen_z
+      v = BattleUI.on? ? BattleUI.slot_pos(self) : nil
+      return (v != nil ? BattleUI.depth(self) : 0)
+    end
+  end
+end
+
 # FE Tactics enemies keep their own place only outside the slots
 if defined?(Game_FEEnemy)
   class Game_FEEnemy
@@ -1297,7 +1317,7 @@ class Sprite_Battler
     self.mirror = BattleUI.mirror?(@battler)
     self.zoom_x = BattleUI::BATTLER_ZOOM
     self.zoom_y = BattleUI::BATTLER_ZOOM
-    return unless @battler.is_a?(Game_Actor)
+    return if @battler.is_a?(Game_Enemy)
     # knocked out: stays in its slot, dimmed and grey; normal again when revived
     # (both only once the plate's KP bar has slid to 0 / up from 0)
     if BattleUI.bar_empty?(@battler) and !@battler.hidden
@@ -1315,7 +1335,7 @@ class Sprite_Battler
   end
   # Party members do not fade away when they fall (see update)
   def collapse
-    return if @battler.is_a?(Game_Actor) and BattleUI.on?
+    return if !@battler.is_a?(Game_Enemy) and BattleUI.on?
     super
   end
   #--------------------------------------------------------------------------
@@ -1341,7 +1361,7 @@ class Sprite_Battler
       @state_animation_id = @battler.state_animation_id
       loop_animation($data_animations[@state_animation_id])
     end
-    if @battler.is_a?(Game_Actor) and @battler_visible
+    if !@battler.is_a?(Game_Enemy) and @battler_visible
       if $game_temp.battle_main_phase
         self.opacity += 3 if self.opacity < 255
       else
@@ -1643,6 +1663,11 @@ class Scene_Battle
        !@active_battler.current_action.forcing
       bui_start_input
       return
+    end
+    # a Begleiter (script "Pets") chooses by itself; the player only watches
+    if defined?(Game_Pet) and @active_battler.is_a?(Game_Pet) and
+       !@active_battler.current_action.forcing
+      @active_battler.make_pet_action
     end
     @phase4_step = 2
   end

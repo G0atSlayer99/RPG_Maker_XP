@@ -76,6 +76,12 @@ folders: copy the PNG files in with Explorer ("Open graphics folders"), then "Re
 2x files for Hires mode go to Hires/Graphics/PetWalk and Hires/Graphics/PetBattlers.
 System page: "All Begleiter available (test)" makes every Begleiter usable in the game.
 
+Begleiter in events: open the event command "Script..." – a small "Begleiter" window
+appears next to it. Add (Begleiter + level) or Remove (Keep = remembered / Forget =
+starts fresh next time), then "Insert into Script" adds the line, e.g.
+  Pets.add(1, 5)          Pets.remove(1, :keep)          Pets.remove(1, :forget)
+(needs the "Pets" game script; conditional branch: Script  Pets.owned?(1)).
+
 
 1. Start the editor together with RPG Maker XP (once)
 ------------------------------------------------------

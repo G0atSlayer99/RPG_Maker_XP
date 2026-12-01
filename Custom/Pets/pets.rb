@@ -110,6 +110,36 @@ module Pets
   def self.owned?(id)
     return $game_party.pet_owned.include?(id)
   end
+  # After a won FE map: fallen Begleiter are back with 1 KP
+  def self.revive_fallen
+    $game_party.pets.each { |p| p.hp = 1 if p.dead? }
+  end
+end
+
+#==============================================================================
+# ** RPG::Cache - "Pet/name" loads from Graphics/PetWalk (map sprites) and
+#    Graphics/PetBattlers (battle sprites), so the default sprite classes can
+#    show Begleiter (their character_name / battler_name start with "Pet/")
+#==============================================================================
+module RPG
+  module Cache
+    class << self
+      alias pets_character character
+      alias pets_battler battler
+      def character(filename, hue)
+        if filename[0, 4] == "Pet/"
+          return self.load_bitmap(Pets::WALK_DIR, filename[4, filename.size - 4], hue)
+        end
+        return pets_character(filename, hue)
+      end
+      def battler(filename, hue)
+        if filename[0, 4] == "Pet/"
+          return self.load_bitmap(Pets::BATTLER_DIR, filename[4, filename.size - 4], hue)
+        end
+        return pets_battler(filename, hue)
+      end
+    end
+  end
 end
 
 #==============================================================================
@@ -128,6 +158,7 @@ class Game_Pet < Game_Battler
     @last_growth = {}
     @skills = []
     @order = :attack
+    exp_list
     learn_skills
     raise_level(level)
     recover_all
@@ -135,11 +166,72 @@ class Game_Pet < Game_Battler
   #--------------------------------------------------------------------------
   def name;          return Pets.name(@pet_id);    end
   def max_level;     return Pets.max_level(@pet_id); end
-  def battler_name;  return Pets.battler(@pet_id); end
+  # "Pet/<file>": loaded from Graphics/PetBattlers / Graphics/PetWalk
+  def battler_name
+    b = Pets.battler(@pet_id)
+    return b == "" ? "" : "Pet/" + b
+  end
   def battler_hue;   return 0;                     end
+  def character_name
+    w = Pets.walk(@pet_id)
+    return w == "" ? "" : "Pet/" + w
+  end
+  def character_hue; return 0;                     end
+  # RPG Maker's enemy targeting reads the class position (front / middle / rear)
+  def class_id;      return 1;                     end
   def walk_name;     return Pets.walk(@pet_id);    end
+  # EXP table like Game_Actor's (the reward panel reads it): EXP needed for
+  # each level, 100 per level-up
+  def exp_list
+    if @exp_list == nil or @exp_list.size < Attributes::MAX_LEVEL + 2
+      @exp_list = [0]
+      for l in 1..(Attributes::MAX_LEVEL + 1)
+        @exp_list[l] = (l - 1) * Pets::EXP_PER_LEVEL
+      end
+    end
+    return @exp_list
+  end
+  #--------------------------------------------------------------------------
+  # * Battle AI (the player only watches): a damaging skill when it is
+  #   expected to do more than a normal attack, aimed at the weakest enemy
+  #--------------------------------------------------------------------------
+  def make_pet_action
+    exp_list
+    @current_action.clear
+    foes = $game_troop.enemies.select { |e| e.exist? }
+    return if foes.empty?
+    target = foes.sort_by { |e| [e.hp, e.index.to_i] }[0]
+    best = nil
+    best_value = attack_value(target)
+    for id in @skills
+      s = $data_skills[id]
+      next if s == nil or !skill_can_use?(id) or !(s.scope == 1 or s.scope == 2)
+      v = s.scope == 2 ? foes.inject(0) { |t, e| t + skill_value(s, e) } : skill_value(s, target)
+      if v > best_value
+        best = s
+        best_value = v
+      end
+    end
+    if best == nil
+      @current_action.kind = 0
+      @current_action.basic = 0
+    else
+      @current_action.kind = 1
+      @current_action.skill_id = best.id
+    end
+    @current_action.target_index = target.index.to_i
+  end
+  def attack_value(e)
+    return [[self.str - e.pdef, 0].max, e.hp].min
+  end
+  def skill_value(s, e)
+    return 0 if s.power <= 0
+    d = e.respond_to?(:skill_damage_from) ? e.skill_damage_from(self, s) : s.power
+    return [[d.to_i, 0].max, e.hp].min
+  end
   def skills;        return @skills;               end
-  def index;         return nil;                   end
+  # place in the party (only while it fights in the battle screen), else nil
+  def index;         return $game_party.actors.index(self); end
   def order;         return @order || :attack;     end
   #--------------------------------------------------------------------------
   # * Value of an attribute: Level 1 value + gains, capped by the max level
@@ -310,5 +402,31 @@ class Game_Party
     else
       pet_groups[group_index] = id
     end
+  end
+end
+
+#==============================================================================
+# ** Scene_Battle - a Begleiter's normal attack hits the enemies (RPG Maker
+#    only knows actors and enemies)
+#==============================================================================
+class Scene_Battle
+  alias pets_make_basic_action_result make_basic_action_result
+  def make_basic_action_result
+    b = @active_battler
+    if b.is_a?(Game_Pet) and b.current_action.basic == 0
+      @animation1_id = b.animation1_id
+      @animation2_id = b.animation2_id
+      if b.restriction == 3
+        target = $game_party.random_target_actor
+      else
+        target = $game_troop.smooth_target_enemy(b.current_action.target_index)
+      end
+      @target_battlers = [target]
+      for t in @target_battlers
+        t.attack_effect(b)
+      end
+      return
+    end
+    pets_make_basic_action_result
   end
 end

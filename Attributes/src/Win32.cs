@@ -81,6 +81,83 @@ namespace XpAttributes
 
         public static bool Alive(IntPtr h) { return h != IntPtr.Zero && IsWindow(h) && IsWindowVisible(h); }
 
+        // ------------------------------------------------------------------ event command "Script..."
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
+        static extern IntPtr SendMessageTimeoutString(IntPtr h, int msg, IntPtr w, string l, int flags, int timeout, out IntPtr result);
+        const int WM_GETTEXT = 0x0D, WM_GETTEXTLENGTH = 0x0E, EM_SETSEL = 0xB1, EM_REPLACESEL = 0xC2;
+
+        /// <summary>Titles of RPG Maker XP's event command dialog "Script..." (English / Japanese / German).</summary>
+        public static readonly string[] ScriptDialogTitles = { "Script", "スクリプト", "Skript" };
+
+        public static string TitleOf(IntPtr h)
+        {
+            var s = new StringBuilder(256);
+            GetWindowText(h, s, 256);
+            return s.ToString();
+        }
+
+        /// <summary>
+        /// Finds a visible "Script" dialog of one of the given processes and its multi-line text box.
+        /// dialogClass: "#32770" for RPG Maker (null = any class, used by the self-test).
+        /// </summary>
+        public static IntPtr FindScriptDialog(int[] pids, string dialogClass, out IntPtr edit)
+        {
+            IntPtr found = IntPtr.Zero, box = IntPtr.Zero;
+            if (pids.Length > 0)
+            {
+                EnumWindows((h, l) =>
+                {
+                    if (!IsWindowVisible(h)) return true;
+                    if (Array.IndexOf(pids, ProcessOf(h)) < 0) return true;
+                    if (dialogClass != null && ClassOf(h) != dialogClass) return true;
+                    if (Array.IndexOf(ScriptDialogTitles, TitleOf(h)) < 0) return true;
+                    IntPtr best = IntPtr.Zero;
+                    long bestArea = 0;
+                    EnumChildWindows(h, (c, l2) =>
+                    {
+                        if (!IsWindowVisible(c) || ClassOf(c).IndexOf("edit", StringComparison.OrdinalIgnoreCase) < 0) return true;
+                        if ((GetWindowLong(c, -16) & 0x4) == 0) return true;   // ES_MULTILINE
+                        RECT r;
+                        GetWindowRect(c, out r);
+                        long area = (long)(r.R - r.L) * (r.B - r.T);
+                        if (area > bestArea) { bestArea = area; best = c; }
+                        return true;
+                    }, IntPtr.Zero);
+                    if (best == IntPtr.Zero) return true;
+                    found = h;
+                    box = best;
+                    return false;
+                }, IntPtr.Zero);
+            }
+            edit = box;
+            return found;
+        }
+
+        /// <summary>Text of a window / edit box (null if it can't be read).</summary>
+        public static string GetText(IntPtr h)
+        {
+            long len = Send(h, WM_GETTEXTLENGTH, 0);
+            if (len < 0 || len > 100000) return null;
+            var sb = new StringBuilder((int)len + 2);
+            IntPtr r;
+            if (SendMessageTimeoutText(h, WM_GETTEXT, (IntPtr)(len + 1), sb, SMTO_ABORTIFHUNG, 300, out r) == IntPtr.Zero) return null;
+            return sb.ToString();
+        }
+
+        /// <summary>Adds a line at the end of an edit box (new line first if the box isn't empty).</summary>
+        public static bool AppendLine(IntPtr edit, string line)
+        {
+            string cur = GetText(edit);
+            if (cur == null) return false;
+            string text = (cur.Length > 0 && !cur.EndsWith("\n")) ? "\r\n" + line : line;
+            IntPtr r;
+            SendMessageTimeout(edit, EM_SETSEL, (IntPtr)(-1), (IntPtr)(-1), SMTO_ABORTIFHUNG, 200, out r);
+            SendMessageTimeout(edit, EM_SETSEL, (IntPtr)cur.Length, (IntPtr)cur.Length, SMTO_ABORTIFHUNG, 200, out r);
+            return SendMessageTimeoutString(edit, EM_REPLACESEL, (IntPtr)1, text, SMTO_ABORTIFHUNG, 300, out r) != IntPtr.Zero;
+        }
+
         public static int GetTabIndex(IntPtr db)
         {
             IntPtr tab = GetDlgItem(db, DatabaseTabId);
