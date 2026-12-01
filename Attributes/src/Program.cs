@@ -725,16 +725,22 @@ namespace XpAttributes
                     int pid = pf.CurrentId;
                     pf.TestName("Salamander");
                     pf.TestStat("hp", 30, 250);
-                    pf.TestStat("intel", 7, 60);
+                    pf.TestStat("intel", 3, 10);
+                    pf.TestExtra(2);
+                    pf.TestPassive(0);
+                    pf.TestPassive(1);
                     pf.TestLearn(5, 0);
                     pf.TestLearn(3, 1);
                     pf.TestGraphics("TestWalk", "TestBattler");
                     var pc = p.Config;
                     log.AppendLine("pet " + pid + ": name=" + pc.S("pets", pid, "name", "?") + " hp=" + pc.D("pets", pid, "hp", -1) + "/" + pc.D("pets", pid, "hp_max", -1) +
                         " intel=" + pc.D("pets", pid, "intel", -1) + "/" + pc.D("pets", pid, "intel_max", -1) + " learnings=" + pc.S("pets", pid, "learnings", "?") +
+                        " extra_skill=" + pc.D("pets", pid, "extra_skill", -1) + " passives=" + pc.S("pets", pid, "passives", "?") +
                         " walk=" + pc.S("pets", pid, "walk", "?") + " battler=" + pc.S("pets", pid, "battler", "?") + " max_level=" + pc.D("pets", pid, "max_level", -1));
                     pf.Size = new Size(pf.Width, 640);
                     shot(pf, "pets_window.png");
+                    pf.TestScrollBottom();
+                    shot(pf, "pets_window_bottom.png");
                     ctl.ShowPetGrowth(pid);
                     g.Location = new Point(-3000, -3000);
                     g.TestSet(0, 1, "80"); g.TestSet(0, 2, "15");

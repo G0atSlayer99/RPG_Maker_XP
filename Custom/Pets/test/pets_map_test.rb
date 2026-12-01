@@ -214,6 +214,93 @@ begin
   b.instance_eval { dispose_graphics } rescue nil
   pet.hp = 0
   check("a fallen Begleiter is not deployed on the next map", new_battle.instance_variable_get(:@units).find { |u| u.pet? } == nil)
+
+  #=== 7 Intelligenz on the map ================================================
+  def set_int(p, n); p.gains["intel"] = n - 5; end      # Level 1 value is 5
+  fire = (1...$data_skills.size).find { |i| sk = $data_skills[i]; sk && sk.scope == 1 && sk.power > 0 && sk.sp_cost > 0 && FE_Spell.map_usable?(sk) }
+  heal = (1...$data_skills.size).find { |i| sk = $data_skills[i]; sk && sk.scope == 3 && sk.power < 0 && FE_Spell.map_usable?(sk) }
+  cfg["pets"][1]["intel_max"] = 10.0
+  cfg["pets"][1]["sp"] = 400.0
+  cfg["pets"][1]["sp_max"] = 400.0
+  cfg["pets"][1]["learnings"] = "1:#{fire};1:#{heal}"
+  pet.learn_skills
+  pet.recover_all
+  pet.order = :attack
+  $game_party.actors.each { |a| a.recover_all }
+  b = new_battle
+  units = iv(b, :@units)
+  pu = units.find { |u| u.pet? }
+  squad = units.find { |u| u.player? and !u.pet? and u.members.include?($game_party.actors[0]) }
+  foes = units.select { |u| u.team == :enemy }
+  log("  (skills: fire #{fire}, heal #{heal}; squad of #{squad.members.size}, #{foes.size} enemy units)")
+  set_int(pet, 2)
+  n2 = pu.castable_skills.size
+  set_int(pet, 3)
+  check("map skills only from Int 3 (Int 2: #{n2}, Int 3: #{pu.castable_skills.size})", n2 == 0 && pu.castable_skills.size == 2)
+  c = b.instance_eval { pet_closest_foe(pu) }
+  dmin = foes.collect { |f| FE_Grid.span(pu.x, pu.y, 1, f.x, f.y, f.size)[0] }.min
+  check("closest enemy in tiles (#{FE_Grid.span(pu.x, pu.y, 1, c.x, c.y, c.size)[0]} = min #{dmin})", FE_Grid.span(pu.x, pu.y, 1, c.x, c.y, c.size)[0] == dmin)
+  around = [[c.x - 1, c.y], [c.x, c.y + c.size], [c.x + c.size, c.y], [c.x, c.y - 1]].select { |k| $game_map.valid?(k[0], k[1]) and $game_map.passable?(k[0], k[1], 0) and b.instance_eval { unit_at(k[0], k[1]) }.nil? }
+  if around.empty?
+    log("  (no free tile next to the closest enemy - plan checks skipped)")
+  else
+    pu.moveto(around[0][0], around[0][1])
+    c = b.instance_eval { pet_closest_foe(pu) }
+    plan_of = lambda { b.instance_eval { r = search(pu, pu.move_points); pet_plan(pu, dest_keys(pu, r[0], r[2]), r[0]) } }
+    set_int(pet, 1)
+    pl = plan_of.call
+    check("Int 1: attacks the closest enemy (#{pl ? pl[1] == c : '-'}), no skill", pl != nil && pl[1] == c && pl[2] == nil)
+    set_int(pet, 3)
+    plans = (1..40).collect { Graphics.update; plan_of.call }
+    ns = plans.select { |x| x != nil && x[2] != nil }.size
+    bad = plans.select { |x| x != nil && x[2] != nil && FE_Spell.offensive?(x[2]) && x[1] != c && !x[1].is_a?(Array) }.size
+    check("Int 3: random skills sometimes (#{ns} of 40), damage skills on the closest enemy (#{bad} others)", ns >= 2 && ns <= 30 && bad == 0)
+    set_int(pet, 4)
+    t0 = Time.now
+    list = b.instance_eval { @pet_plans = []; r = search(pu, pu.move_points); best_action(pu, dest_keys(pu, r[0], r[2]), r[0]); l = @pet_plans.sort_by { |x| -x[0] }; @pet_plans = nil; l }
+    log("  (Int 4: #{list.size} possible plans, worked out in #{((Time.now - t0) * 10).round / 10.0} s)")
+    top = (1..300).select { b.instance_eval { pet_pick(list) }.equal?(list[0][1]) }.size
+    check("Int 4: the best plan about 70 % of the time (#{top} of 300)", list.size > 1 && top > 180 && top < 240)
+  end
+  sk_fire = $data_skills[fire]
+  check("never casts a damage area onto itself (bias #{b.instance_eval { pet_skill_bias(pu, sk_fire, [pu.x, pu.y], nil, [pu]) }.inspect})",
+        b.instance_eval { pet_skill_bias(pu, sk_fire, [pu.x, pu.y], nil, [pu]) } == nil)
+  other = units.find { |u| u.player? and !u.pet? and u != squad }
+  if other != nil
+    sk_heal = $data_skills[heal]
+    other.members[0].hp = 1
+    set_int(pet, 5)
+    b5 = b.instance_eval { pet_skill_bias(pu, sk_heal, [pu.x, pu.y], other, [other]) }
+    set_int(pet, 6)
+    b6 = b.instance_eval { pet_skill_bias(pu, sk_heal, [pu.x, pu.y], other, [other]) }
+    check("heal on another squad: Int 5 not allowed (#{b5.inspect}), Int 6 preferred below 50 % (#{b6.inspect})", b5 == nil && b6 != nil && b6 >= 40)
+    other.members[0].recover_all
+  else
+    log("  (only one squad - heal check skipped)")
+  end
+  # Intelligenz 8: back to the squad that lost a fighter, + Def / Res
+  if squad.members.size > 1
+    squad.members[1].hp = 0
+    spot = b.instance_eval { r = search(pu, pu.move_points); dest_keys(pu, r[0], r[2]).find { |k| d = tile_dist(pu, k, squad); d >= 3 && d <= 4 } }
+    pu.moveto(spot[0], spot[1]) if spot != nil
+    set_int(pet, 8)
+    d0 = FE_Grid.span(pu.x, pu.y, 1, squad.x, squad.y, squad.size)[0]
+    b.instance_eval { pet_act(pu) } if iv(b, :@units).include?(pu)
+    d1 = FE_Grid.span(pu.x, pu.y, 1, squad.x, squad.y, squad.size)[0]
+    check("Int 8: squad lost a fighter -> Begleiter goes next to it (distance #{d0} -> #{d1})", d1 == 1)
+    lead = squad.members[0]
+    df = lead.pdef
+    b.instance_eval { update_pet_guard }
+    g8 = $game_temp.pet_guard.include?(lead)
+    d8 = lead.pdef
+    set_int(pet, 7)
+    b.instance_eval { update_pet_guard }
+    check("Int 8 next to its squad: Def +2 (#{d8 - 2} -> #{d8}), Int 7: no bonus (#{lead.pdef})", g8 && lead.pdef == d8 - 2)
+  else
+    log("  (squad of one - Int 8 checks skipped)")
+  end
+  b.instance_eval { restore_and_leave(0) }
+  check("bonus gone after the map", $game_temp.pet_guard == nil)
 rescue Exception => ex
   log("ERROR " + ex.class.to_s + ": " + ex.message + "\n" + (ex.backtrace || [])[0, 12].join("\n"))
 end

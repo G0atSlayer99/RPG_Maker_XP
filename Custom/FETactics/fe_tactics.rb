@@ -983,6 +983,8 @@ class Game_FEUnit < Game_Character
   end
 
   def castable_skills
+    # Begleiter with Intelligenz below 3 only attack on the map
+    return [] if pet? and battler.respond_to?(:intel) and battler.intel < 3
     return skills.select { |s| can_cast?(s) }
   end
 
@@ -1614,6 +1616,7 @@ class Scene_FEBattle
     Graphics.update
     Input.update
     @frame += 1
+    update_pet_guard
     update_camera
     @spriteset.update
     @units.each do |u|
@@ -2035,10 +2038,12 @@ class Scene_FEBattle
     return FE_Grid.span(k[0], k[1], u.size, t.x, t.y, t.size)[0]
   end
 
-  # Angreifen: best target (weakened / near its squad), map spells too.
+  # Angreifen: attacks (Intelligenz decides how smart, see script "Pets").
   # Bleib in der Nähe: stays within PET_NEAR tiles of its squad; attacks
   #   enemies next to its squad, may cast spells.
   # Bleib im Hintergrund: moves away from enemies, never starts a fight.
+  # Intelligenz 8+: when its squad lost a fighter, it goes back to the squad
+  #   and stands between it and the enemies (not with Bleib im Hintergrund).
   def pet_act(u)
     @cx = u.x
     @cy = u.y
@@ -2051,33 +2056,180 @@ class Scene_FEBattle
     prev = r[1]
     stands = dest_keys(u, best, r[2])
     owner = pet_owner(u)
-    case u.battler.order
-    when :hide
+    order = u.battler.order
+    if order == :hide
       goal = hide_spot(u, stands, best, owner)
       move_along(u, build_path(prev, start, goal)) if goal != nil and goal != start
-    when :near
-      if owner != nil
+    elsif pet_intel(u) >= 8 and owner != nil and owner.members.find { |m| m.dead? } != nil
+      pet_guard_act(u, owner, stands, best, prev, start)
+    else
+      if order == :near and owner != nil
         near = stands.select { |k| tile_dist(u, k, owner) <= FE_Config::PET_NEAR }
         stands = near.empty? ? [start] : near
+        @pet_near_owner = owner
       end
-      @pet_near_owner = owner
-      plan = best_action(u, stands, best)
+      plan = pet_plan(u, stands, best)
       @pet_near_owner = nil
       if plan != nil
         do_plan(u, plan, prev, start)
-      elsif owner != nil
+      elsif order == :near and owner != nil
         goal = stands.sort_by { |k| [tile_dist(u, k, owner), best[k] || 0] }[0]
         move_along(u, build_path(prev, start, goal)) if goal != nil and goal != start
-      end
-    else
-      plan = best_action(u, stands, best)
-      if plan != nil
-        do_plan(u, plan, prev, start)
+      elsif pet_intel(u) <= 3
+        c = pet_closest_foe(u)
+        move_along(u, approach_path(u, u.move_points, c == nil ? nil : [c]))
       else
         move_along(u, approach_path(u, u.move_points))
       end
     end
     wait(6)
+  end
+
+  def pet_intel(u)
+    b = u.battler
+    return b.respond_to?(:intel) ? b.intel : 3
+  end
+
+  # Plan of a Begleiter: [tile, target, skill-or-nil] or nil
+  def pet_plan(u, stands, best)
+    return pet_simple_plan(u, stands, best) if pet_intel(u) <= 3
+    return pet_smart_plan(u, stands, best)
+  end
+
+  # Enemies a Begleiter may go for (with "Bleib in der Nähe": next to its squad)
+  def pet_foes(u)
+    foes = @units.select { |t| t.team != u.team }
+    o = @pet_near_owner
+    if o != nil
+      foes = foes.select { |t| FE_Grid.span(t.x, t.y, t.size, o.x, o.y, o.size)[0] <= 1 }
+    end
+    return foes
+  end
+
+  # Closest enemy in tiles (ties: lower KP)
+  def pet_closest_foe(u, foes = nil)
+    foes ||= pet_foes(u)
+    return foes.sort_by { |t| [FE_Grid.span(u.x, u.y, u.size, t.x, t.y, t.size)[0], t.total_hp] }[0]
+  end
+
+  # Intelligenz 1-3: the closest enemy; 3: 50 % a random skill, from the tile
+  # closest to the target that is not inside its own area
+  def pet_simple_plan(u, stands, best)
+    t = pet_closest_foe(u)
+    return nil if t == nil
+    skills = u.castable_skills
+    if !skills.empty? and rand(2) == 0
+      plan = pet_skill_plan(u, skills[rand(skills.size)], t, stands, best)
+      return plan if plan != nil
+    end
+    ks = stands.select { |k| u.can_attack_from?(k[0], k[1], t) }
+    return nil if ks.empty?
+    return [ks.sort_by { |k| best[k] || 0 }[0], t, nil]
+  end
+
+  # One skill for Intelligenz 3: offensive on t, support on itself / its squad
+  def pet_skill_plan(u, s, t, stands, best)
+    own = [u, pet_owner(u)].compact
+    picks = []
+    stands.each do |k|
+      d = FE_Grid.span(k[0], k[1], u.size, t.x, t.y, t.size)[0]
+      if FE_Spell.aoe(s)
+        area_options(u, s, k).each do |o|
+          next if o[1].include?(u) and FE_Spell.offensive?(s)          # never in its own area
+          if FE_Spell.offensive?(s)
+            picks.push([d, best[k] || 0, k, o[0]]) if o[1].include?(t)
+          elsif (o[1] & own).find { |v| v.hp_rate < 100 } != nil
+            picks.push([0, best[k] || 0, k, o[0]])
+          end
+        end
+      else
+        skill_targets(u, s, k).each do |v|
+          if FE_Spell.offensive?(s)
+            picks.push([d, best[k] || 0, k, v]) if v == t
+          elsif own.include?(v) and (v.hp_rate < 100 or s.power >= 0)
+            picks.push([0, best[k] || 0, k, v])
+          end
+        end
+      end
+    end
+    return nil if picks.empty?
+    x = picks.sort_by { |a| [a[0], a[1]] }[0]
+    return [x[2], x[3], s]
+  end
+
+  # Intelligenz 4+: the best plan ~70 % of the time, otherwise another one
+  def pet_smart_plan(u, stands, best)
+    @pet_plans = []
+    best_action(u, stands, best)
+    list = @pet_plans.sort_by { |a| -a[0] }
+    @pet_plans = nil
+    return pet_pick(list)
+  end
+
+  # [[score, plan], ...] best first -> the best ~70 % of the time, else another
+  def pet_pick(list)
+    return nil if list.empty?
+    if list.size > 1 and rand(100) >= Pets::BEST_CHANCE
+      return list[1 + rand(list.size - 1)][1]
+    end
+    return list[0][1]
+  end
+
+  # Intelligenz 8+: back to the squad that lost a fighter, between it and the
+  # enemies; attacks from there when it can
+  def pet_guard_act(u, owner, stands, best, prev, start)
+    adj = stands.select { |k| tile_dist(u, k, owner) <= 1 }
+    if adj.empty?
+      goal = stands.sort_by { |k| [tile_dist(u, k, owner), best[k] || 0] }[0]
+      move_along(u, build_path(prev, start, goal)) if goal != nil and goal != start
+      return
+    end
+    plan = pet_smart_plan(u, adj, best)
+    if plan != nil
+      do_plan(u, plan, prev, start)
+      return
+    end
+    foes = @units.select { |t| t.team != u.team }
+    goal = adj.sort_by { |k|
+      near = foes.empty? ? 0 : foes.collect { |f| tile_dist(u, k, f) }.min
+      [near, best[k] || 0]
+    }[0]
+    move_along(u, build_path(prev, start, goal)) if goal != start
+  end
+
+  # Extra value of a Begleiter's skill plan by Intelligenz (nil = not allowed)
+  #   victims: units hit; k: casting tile; t: target unit (nil for areas)
+  def pet_skill_bias(u, s, k, t, victims)
+    i = pet_intel(u)
+    off = FE_Spell.offensive?(s)
+    return nil if off and victims.include?(u)                  # never in its own area
+    sc = 0.0
+    if off
+      foes = @units.select { |o| o.team != u.team }
+      sc += foes.collect { |f| tile_dist(u, k, f) }.min * 1.5 if !foes.empty?   # far, but in reach
+      if i >= 7 and FE_Spell.aoe(s)
+        n = victims.select { |v| v.team != u.team }.size
+        sc += 15 * (n - 1) if n > 1
+      end
+    elsif s.power < 0
+      own = [u, pet_owner(u)].compact
+      return nil if i < 6 and (victims & own).empty?           # heals itself / its squad only
+      sc += 40 if i >= 6 and victims.find { |v| v.alive_members.find { |m| m.hp * 2 < m.maxhp } } != nil
+    end
+    return sc
+  end
+
+  # Intelligenz 8+: Def / Res bonus for the squad its Begleiter stands next to
+  def update_pet_guard
+    return if $game_temp == nil or @units == nil
+    list = []
+    @units.each do |pu|
+      next unless pu.pet? and !pu.dead? and pet_intel(pu) >= 8
+      o = pet_owner(pu)
+      next if o == nil
+      list.concat(o.members) if FE_Grid.span(pu.x, pu.y, pu.size, o.x, o.y, o.size)[0] <= 1
+    end
+    $game_temp.pet_guard = list
   end
 
   def do_plan(u, plan, prev, start)
@@ -2682,6 +2834,7 @@ class Scene_FEBattle
           sc = attack_score(u, t, k) - best[k] * 0.01
           sc += pet_bias(u, t) if u.pet?
           sc *= FE_Config::PET_HIDDEN_FACTOR if !u.player? and hidden_pet?(t) and sc > 0
+          @pet_plans.push([sc, [k, t, nil]]) if u.pet? and @pet_plans != nil
           if top == nil or sc > top
             top = sc
             pick = [k, t, nil]
@@ -2694,6 +2847,12 @@ class Scene_FEBattle
             sc = skill_score(u, s, nil, k, o[1])
             next if sc <= 0
             sc -= best[k] * 0.01 + s.sp_cost * 0.05
+            if u.pet?
+              bias = pet_skill_bias(u, s, k, nil, o[1])
+              next if bias == nil
+              sc += bias
+              @pet_plans.push([sc, [k, o[0], s]]) if @pet_plans != nil
+            end
             if top == nil or sc > top
               top = sc
               pick = [k, o[0], s]
@@ -2707,6 +2866,12 @@ class Scene_FEBattle
           sc += pet_bias(u, t) if u.pet? and FE_Spell.offensive?(s)
           sc *= FE_Config::PET_HIDDEN_FACTOR if !u.player? and hidden_pet?(t)
           sc -= best[k] * 0.01 + s.sp_cost * 0.05
+          if u.pet?
+            bias = pet_skill_bias(u, s, k, t, skill_victims(u, s, t, k))
+            next if bias == nil
+            sc += bias
+            @pet_plans.push([sc, [k, t, s]]) if @pet_plans != nil
+          end
           if top == nil or sc > top
             top = sc
             pick = [k, t, s]
@@ -2763,7 +2928,7 @@ class Scene_FEBattle
 
   # Path toward the closest tile from which some foe could be attacked,
   # cut off at the unit's move limit.
-  def approach_path(u, mp)
+  def approach_path(u, mp, only = nil)
     r = search(u, $game_map.width * $game_map.height * 4)
     best = r[0]
     prev = r[1]
@@ -2775,6 +2940,7 @@ class Scene_FEBattle
     foes_all = @units.select { |t| t.team != u.team }
     seen_foes = foes_all.reject { |t| hidden_pet?(t) }   # prefer targets not hiding
     seen_foes = foes_all if seen_foes.empty? or u.player?
+    seen_foes = only if only != nil and !only.empty?
     seen_foes.each do |t|
       for x in (t.x - rmax - n + 1)..(t.x + t.size - 1 + rmax)
         for y in (t.y - rmax - n + 1)..(t.y + t.size - 1 + rmax)
@@ -3085,6 +3251,7 @@ class Scene_FEBattle
       $game_map.need_refresh = true
     end
     $game_party.actors.each { |a| a.remove_states_battle }
+    $game_temp.pet_guard = nil
     if defined?(Pets)
       $game_party.pets.each { |pt| pt.remove_states_battle }
       Pets.revive_fallen if result == 0   # fallen Begleiter: back with 1 KP after a victory

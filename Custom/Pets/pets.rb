@@ -1,5 +1,5 @@
 #==============================================================================
-# ** Pets (Begleiter)  v1.0
+# ** Pets (Begleiter)  v1.1
 #------------------------------------------------------------------------------
 #  Companions like the dragons in Bahamut Lagoon (spec: Custom/Pets/
 #  BEGLEITER_SPEC.md). Place below "Attributes", above "FE Tactics".
@@ -26,6 +26,20 @@
 #  Menu (Book Menu): "Begleiter" lists the owned Begleiter; choose one, then
 #  a group row to assign it (one Begleiter per group, one group per
 #  Begleiter). The paw slot of a group also opens the list.
+#
+#  Intelligenz (1 - 10, spec section 7): how smart the AI acts.
+#    1     battle: normal attacks only        map: attacks the closest enemy
+#    2     battle: 50 % attack / 50 % a random skill (until SP run out)
+#    3     map: skills too (closest target), never inside its own area
+#    4+    battle and map: the best action ~70 % of the time (damage, kills,
+#          no overkill, weakened targets); map: stays far away in skill reach
+#    5+    "Passive Fähigkeiten" (editor list; effects come later)
+#    6+    heals himself / player units below 50 % KP
+#    7+    map: area skills that hit several targets
+#    8+    map: back to his squad when it lost a fighter (not with "Bleib im
+#          Hintergrund"); next to his own squad it gets +2 Def / +2 Res
+#    9+    KP/SP +5, Str/Mg/Spd/Luck/Def/Res +2, Crit Rate +5, Move +1
+#    10    learns the "Extra Skill via 10 Intelligenz"
 #==============================================================================
 
 module Pets
@@ -35,7 +49,13 @@ module Pets
   KEYS = ["hp", "sp", "str", "mg", "spd", "luck", "def", "res", "move",
           "crit_rate", "crit_damage", "intel"]
   GROWTH_KEYS = ["hp", "sp", "str", "mg", "spd", "luck", "def", "res", "intel"]
-  CAP = { "hp" => 10000, "sp" => 1000 }
+  CAP = { "hp" => 10000, "sp" => 1000, "intel" => 10 }
+  MAX_INTEL = 10
+  BEST_CHANCE = 70        # Intelligenz 4+: % of the time the best action is taken
+  GUARD_BONUS = 2         # Intelligenz 8+: Def / Res for the squad next to it
+  # Intelligenz 9: stat boost
+  BOOST = { "hp" => 5, "sp" => 5, "str" => 2, "mg" => 2, "spd" => 2, "luck" => 2,
+            "def" => 2, "res" => 2, "crit_rate" => 5, "move" => 1 }
   # Orders on the FE map (default: attack)
   ORDERS      = [:attack, :near, :hide]
   ORDER_NAMES = { :attack => "Angreifen", :near => "Bleib in der Nähe",
@@ -74,6 +94,25 @@ module Pets
       list.push([a[0].to_i, a[1].to_i])
     end
     return list.sort
+  end
+  # Intelligenz 10 skill (0 = none)
+  def self.extra_skill(id)
+    return data(id, "extra_skill", 0).to_i
+  end
+  # Passive Fähigkeiten (skill ids)
+  def self.passives(id)
+    list = []
+    data(id, "passives", "").to_s.split(";").each do |part|
+      i = part.to_i
+      list.push(i) if i > 0 and !list.include?(i)
+    end
+    return list
+  end
+  # Def / Res bonus of a party member (a Begleiter with Intelligenz 8+ stands
+  # next to its squad on the FE map)
+  def self.guard_bonus(actor)
+    return 0 if $game_temp == nil or $game_temp.pet_guard == nil
+    return $game_temp.pet_guard.include?(actor) ? GUARD_BONUS : 0
   end
   def self.walk_bitmap(id)
     w = walk(id)
@@ -192,44 +231,156 @@ class Game_Pet < Game_Battler
     return @exp_list
   end
   #--------------------------------------------------------------------------
-  # * Battle AI (the player only watches): a damaging skill when it is
-  #   expected to do more than a normal attack, aimed at the weakest enemy
+  # * Battle AI (the player only watches), by Intelligenz:
+  #   1: attacks a random enemy.  2-3: 50 % attack / 50 % a random skill.
+  #   4+: the best option ~70 % of the time (damage, kills, no overkill).
+  #   6+: heals himself first when below 50 % KP.
   #--------------------------------------------------------------------------
   def make_pet_action
     exp_list
     @current_action.clear
     foes = $game_troop.enemies.select { |e| e.exist? }
     return if foes.empty?
-    target = foes.sort_by { |e| [e.hp, e.index.to_i] }[0]
-    best = nil
-    best_value = attack_value(target)
-    for id in @skills
-      s = $data_skills[id]
-      next if s == nil or !skill_can_use?(id) or !(s.scope == 1 or s.scope == 2)
-      v = s.scope == 2 ? foes.inject(0) { |t, e| t + skill_value(s, e) } : skill_value(s, target)
-      if v > best_value
-        best = s
-        best_value = v
-      end
+    i = intel
+    if i >= 6 and self.hp * 100 < self.maxhp * 50
+      h = pet_best_heal
+      return pet_set_action(h, self) if h != nil
     end
-    if best == nil
+    if i <= 1
+      return pet_set_action(nil, foes[rand(foes.size)])
+    end
+    if i <= 3
+      usable = pet_usable_skills
+      if !usable.empty? and rand(2) == 0
+        sk = usable[rand(usable.size)]
+        return pet_set_action(sk, pet_offensive?(sk) ? foes[rand(foes.size)] : self)
+      end
+      return pet_set_action(nil, foes[rand(foes.size)])
+    end
+    opts = pet_battle_options(foes)
+    return pet_set_action(nil, foes[0]) if opts.empty?
+    opts = opts.sort_by { |o| -o[0] }
+    pick = opts[0]
+    pick = opts[1 + rand(opts.size - 1)] if opts.size > 1 and rand(100) >= Pets::BEST_CHANCE
+    pet_set_action(pick[1], pick[2])
+  end
+  # skill nil = normal attack; target: enemy or the Begleiter himself
+  def pet_set_action(sk, target)
+    if sk == nil
       @current_action.kind = 0
       @current_action.basic = 0
     else
       @current_action.kind = 1
-      @current_action.skill_id = best.id
+      @current_action.skill_id = sk.id
     end
-    @current_action.target_index = target.index.to_i
+    @current_action.target_index = target.is_a?(Game_Pet) ? (target.index || 0) : target.index.to_i
+  end
+  def pet_usable_skills
+    list = []
+    for id in skills
+      sk = $data_skills[id]
+      next if sk == nil or !skill_can_use?(id)
+      next unless [1, 2, 3, 4, 7].include?(sk.scope)   # no skills for fallen allies
+      list.push(sk)
+    end
+    return list
+  end
+  def pet_offensive?(sk)
+    return (sk.scope == 1 or sk.scope == 2)
+  end
+  def pet_heal?(sk)
+    return (!pet_offensive?(sk) and sk.power < 0)
+  end
+  # heal skill that restores the most (without wasting much)
+  def pet_best_heal
+    best = nil
+    top = nil
+    pet_usable_skills.each do |sk|
+      next unless pet_heal?(sk)
+      v = [pet_skill_damage(sk, self).abs, self.maxhp - self.hp].min - sk.sp_cost * 0.1
+      if top == nil or v > top
+        top = v
+        best = sk
+      end
+    end
+    return best
+  end
+  # [[score, skill or nil, target], ...]
+  def pet_battle_options(foes)
+    opts = []
+    foes.each do |e|
+      d = pet_attack_damage(e)
+      opts.push([pet_hit_value(d, e), nil, e])
+    end
+    pet_usable_skills.each do |sk|
+      cost = sk.sp_cost * 0.3
+      if pet_offensive?(sk)
+        targets = sk.scope == 2 ? [foes] : foes.collect { |e| [e] }
+        targets.each do |list|
+          v = 0.0
+          list.each do |e|
+            d = pet_skill_damage(sk, e)
+            v += pet_hit_value(d, e) if d > 0
+            v += 5 if (sk.plus_state_set - e.states).size > 0
+          end
+          opts.push([v - cost, sk, list[0]]) if v > 0
+        end
+      elsif pet_heal?(sk) and self.hp < self.maxhp
+        v = [pet_skill_damage(sk, self).abs, self.maxhp - self.hp].min * 0.8
+        opts.push([v - cost, sk, self]) if v > 0
+      end
+    end
+    return opts
+  end
+  # value of dealing d damage to e: damage that counts, a kill bonus and a
+  # small penalty for damage wasted on overkill
+  def pet_hit_value(d, e)
+    v = [d, e.hp].min.to_f
+    if d >= e.hp
+      v += 40
+      v -= (d - e.hp) * 0.02
+    end
+    return v
+  end
+  def pet_attack_damage(e)
+    if defined?(FE_Combat)
+      return FE_Combat.damage(self, e) * FE_Combat.hit(self, e) / 100
+    end
+    return [self.atk + self.str - e.pdef / 2, 0].max
+  end
+  # negative = healing
+  def pet_skill_damage(sk, e)
+    return FE_Combat.skill_damage(self, e, sk) if defined?(FE_Combat)
+    return sk.power
   end
   def attack_value(e)
     return [[self.str - e.pdef, 0].max, e.hp].min
   end
   def skill_value(s, e)
     return 0 if s.power <= 0
-    d = e.respond_to?(:skill_damage_from) ? e.skill_damage_from(self, s) : s.power
-    return [[d.to_i, 0].max, e.hp].min
+    return [[pet_skill_damage(s, e).to_i, 0].max, e.hp].min
   end
-  def skills;        return @skills;               end
+  #--------------------------------------------------------------------------
+  # * Intelligenz
+  #--------------------------------------------------------------------------
+  def intel
+    return [[value("intel"), 1].max, Pets::MAX_INTEL].min
+  end
+  # Intelligenz 9 stat boost
+  def boost(key)
+    return intel >= 9 ? (Pets::BOOST[key] || 0) : 0
+  end
+  # Intelligenz 5: Passive Fähigkeiten (no effect yet)
+  def passives
+    return intel >= 5 ? Pets.passives(@pet_id) : []
+  end
+  # learned skills plus the Intelligenz 10 skill
+  def skills
+    list = @skills.dup
+    x = Pets.extra_skill(@pet_id)
+    list.push(x) if intel >= 10 and x > 0 and $data_skills[x] != nil and !list.include?(x)
+    return list
+  end
   # place in the party (only while it fights in the battle screen), else nil
   def index;         return $game_party.actors.index(self); end
   def order;         return @order || :attack;     end
@@ -244,20 +395,19 @@ class Game_Pet < Game_Battler
     top = [top, Pets::CAP[key] || 100].min
     return [v1 + @gains[key].to_i, top].min
   end
-  def base_maxhp;       return [value("hp"), 1].max;  end
-  def base_maxsp;       return value("sp");           end
-  def base_str;         return value("str");          end
-  def base_int;         return value("mg");           end
-  def base_agi;         return value("spd");          end
-  def base_dex;         return value("luck");         end
-  def base_pdef;        return value("def");          end
-  def base_mdef;        return value("res");          end
-  def base_atk;         return 0;                     end
-  def base_eva;         return 0;                     end
-  def base_crit_rate;   return value("crit_rate");    end
-  def base_crit_damage; return value("crit_damage");  end
-  def intel;            return value("intel");        end
-  def attr_move;        return value("move");         end
+  def base_maxhp;       return [value("hp") + boost("hp"), 1].max; end
+  def base_maxsp;       return value("sp") + boost("sp");          end
+  def base_str;         return value("str") + boost("str");        end
+  def base_int;         return value("mg") + boost("mg");          end
+  def base_agi;         return value("spd") + boost("spd");        end
+  def base_dex;         return value("luck") + boost("luck");      end
+  def base_pdef;        return value("def") + boost("def");        end
+  def base_mdef;        return value("res") + boost("res");        end
+  def base_atk;         return 0;                                  end
+  def base_eva;         return 0;                                  end
+  def base_crit_rate;   return value("crit_rate") + boost("crit_rate"); end
+  def base_crit_damage; return value("crit_damage");               end
+  def attr_move;        return value("move") + boost("move");      end
   def maxhp
     n = [[base_maxhp + @maxhp_plus, 1].max, 999999].min
     for i in @states
@@ -403,6 +553,20 @@ class Game_Party
       pet_groups[group_index] = id
     end
   end
+end
+
+#==============================================================================
+# ** Intelligenz 8: Def / Res bonus for the squad next to its Begleiter
+#    ($game_temp.pet_guard = the actors that get it; set by the FE map)
+#==============================================================================
+class Game_Temp
+  attr_accessor :pet_guard
+end
+class Game_Actor
+  alias pets_base_pdef base_pdef
+  alias pets_base_mdef base_mdef
+  def base_pdef; return pets_base_pdef + Pets.guard_bonus(self); end
+  def base_mdef; return pets_base_mdef + Pets.guard_bonus(self); end
 end
 
 #==============================================================================

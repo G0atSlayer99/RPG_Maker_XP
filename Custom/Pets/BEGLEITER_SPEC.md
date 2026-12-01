@@ -106,4 +106,30 @@ in our **Attributes editor**:
 4. FE map: Begleiter units, "Begleiter" command + order list (highlight, KP window), Begleiter
    phase with AI, enemy AI preferences, KO / victory rules.
 5. Battle screen: solo Begleiter battles (middle slot, AI, watch only), EXP / level-ups.
-6. Remind the user to define **Intelligenz**.
+6. Remind the user to define **Intelligenz** – done 2026-12-01, see section 7.
+7. Intelligenz (section 7): editor fields (1–10, Passive Fähigkeiten, Extra-Skill), battle AI,
+   map AI, Int 8 squad bonus / return, Int 9 stat boost, Int 10 extra skill.
+
+---
+
+## 7. Intelligenz (agreed 2026-12-01)
+
+Value **1–10** (editor field and level-up gains stop at 10). Each level replaces levels 1–3
+below it; levels 4+ add up (Int 7 = everything of 4, 5, 6 and 7).
+
+"Closest" = fewest tiles on the map. "Low" = current HP of the enemy.
+
+| Int | Battle screen | FE map |
+|-----|---------------|--------|
+| 1 | Normal attacks only, no skills | Attacks only (closest enemy), no skills |
+| 2 | 50 % attack / 50 % a random skill he can pay for; no SP left → attacks | Attacks only (closest), no skills |
+| 3 | Like 2 | Skills allowed too (closest target); moves as close as possible, but never into the area of his own skill |
+| 4 | Picks the action with the most damage ~70 % of the time; goes for a kill with a skill more often; avoids overkill when a weaker action also kills | Target choice weighs low HP and possible kills; stays as far away as possible while still in skill reach, never in his own area |
+| 5 | + gets the skills from the new list **"Passive Fähigkeiten"** (Pets editor, bottom; skills from the database). No effect yet – defined later | same |
+| 6 | Uses heal skills on himself below 50 % HP | Heals himself or any player unit in reach below 50 % HP. (Below Int 6 a randomly picked heal only targets himself or his own squad.) |
+| 7 | – | Tries to hit several targets with area skills most of the time |
+| 8 | – | When his squad has lost a fighter: moves next to it and tries to stand between it and the enemies. Only with the orders Angreifen / Bleib in der Nähe, not with Bleib im Hintergrund. While he stands next to his **own** squad, that squad gets **+2 Def, +2 Res** |
+| 9 | Stat boost: HP +5, SP +5, Str/Mg/Spd/Luck/Def/Res +2, Crit Rate +5, Move +1 (not CrtD, not Intelligenz) | same |
+| 10 | Learns the one skill set in the new window **"Extra Skill via 10 Intelligenz"** (Pets editor, under the skill list), as soon as Int reaches 10, at any level | same |
+
+"About 70 %": the best choice is taken about 70 % of the time, otherwise another valid one.

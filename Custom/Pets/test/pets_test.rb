@@ -55,7 +55,7 @@ begin
            "str" => 5.0, "str_max" => 20.0, "mg" => 5.0, "mg_max" => 20.0, "spd" => 5.0, "spd_max" => 20.0,
            "luck" => 5.0, "luck_max" => 20.0, "def" => 5.0, "def_max" => 20.0, "res" => 5.0, "res_max" => 20.0,
            "move" => 5.0, "move_max" => 5.0, "crit_rate" => 5.0, "crit_damage" => 100.0,
-           "intel" => 7.0, "intel_max" => 60.0, "walk" => "", "battler" => "",
+           "intel" => 1.0, "intel_max" => 60.0, "walk" => "", "battler" => "",
            "hp_p1" => 0.0, "hp_p2" => 100.0, "str_p1" => 100.0, "str_p2" => 0.0, "def_p1" => 0.0, "def_p2" => 0.0,
            "intel_p1" => 100.0, "intel_p2" => 0.0 }
   skills = (1...$data_skills.size).select { |i| $data_skills[i] != nil }
@@ -70,14 +70,15 @@ begin
   check("owns nothing at the start", $game_party.pets.empty? && !Pets.owned?(1))
   p1 = Pets.add(1, 1)
   check("Pets.add(1, 1): Lv 1, HP #{p1.maxhp} = Level 1 value, Intelligenz #{p1.intel}, skill of Lv 1 learned #{p1.skills.inspect}",
-        p1.level == 1 && p1.maxhp == 30 && p1.intel == 7 && p1.skills == [skills[0]] && p1.hp == 30)
+        p1.level == 1 && p1.maxhp == 30 && p1.intel == 1 && p1.skills == [skills[0]] && p1.hp == 30)
   p1.exp += 250
   check("+250 EXP (100 per level): Lv #{p1.level}, EXP #{p1.exp}", p1.level == 3 && p1.exp == 250)
   check("own chances: HP always +2 -> #{p1.maxhp} (30 + 4), Str always +1 -> #{p1.str} (5 + 2), Def never -> #{p1.pdef}, Int +1 -> #{p1.intel}",
-        p1.maxhp == 34 && p1.str == 7 && p1.pdef == 5 && p1.intel == 9)
+        p1.maxhp == 34 && p1.str == 7 && p1.pdef == 5 && p1.intel == 3)
   check("skill of Lv 3 learned, Lv 8 not yet #{p1.skills.inspect}", p1.skills.include?(skills[1]) && !p1.skills.include?(skills[2]))
   p1.exp = 99999
-  check("EXP capped at the max level 20 (Lv #{p1.level}, Str #{p1.str} capped by max value 20)", p1.level == 20 && p1.str == 20)
+  check("EXP capped at the max level 20 (Lv #{p1.level}, Str #{p1.str} = max value 20 + 2 of Intelligenz 9)", p1.level == 20 && p1.str == 22)
+  check("Intelligenz capped at 10 (#{p1.intel}, editor max 60)", p1.intel == 10)
   p2 = Pets.add(2, 9)
   check("Pets.add(2, 9) on max level 5 -> Lv #{p2.level}", p2.level == 5)
 
@@ -155,6 +156,73 @@ begin
   walkers = s.instance_variable_get(:@row_sprites).size
   check("paw slot draws the Begleiter (no map graphic set -> name only, #{walkers} walk sprites)", walkers >= 1)
   s.dispose
+
+  #=== 7 Intelligenz =========================================================
+  def set_int(p, n); p.gains["intel"] = n - 1; end
+  dmg = (1...$data_skills.size).find { |i| sk = $data_skills[i]; sk && sk.scope == 1 && sk.power > 0 && sk.sp_cost > 0 }
+  heal = (1...$data_skills.size).find { |i| sk = $data_skills[i]; sk && [3, 7].include?(sk.scope) && sk.power < 0 && sk.sp_cost > 0 }
+  pas = skills[4]
+  cfg["pets"][3] = base.merge({ "name" => "Eule", "hp" => 200.0, "sp" => 400.0, "sp_max" => 400.0, "str" => 20.0,
+                                "learnings" => "1:#{dmg};1:#{heal}", "extra_skill" => skills[3].to_f, "passives" => "#{pas};#{skills[5]}" })
+  o = Pets.add(3, 1)
+  set_int(o, 8)
+  hp8 = o.maxhp; str8 = o.str; cr8 = o.crit_rate rescue o.base_crit_rate
+  mv8 = o.attr_move; cd8 = o.base_crit_damage
+  set_int(o, 9)
+  cr9 = o.crit_rate rescue o.base_crit_rate
+  check("Int 9 boost: KP #{hp8}->#{o.maxhp} (+5), Str #{str8}->#{o.str} (+2), Crit #{cr8}->#{cr9} (+5), Move #{mv8}->#{o.attr_move} (+1), CrtD same",
+        o.maxhp == hp8 + 5 && o.str == str8 + 2 && cr9 == cr8 + 5 && o.attr_move == mv8 + 1 && o.base_crit_damage == cd8)
+  check("Int 9: no extra skill yet #{o.skills.inspect}", !o.skills.include?(skills[3]))
+  set_int(o, 10)
+  check("Int 10: extra skill #{skills[3]} learned #{o.skills.inspect}", o.skills.include?(skills[3]))
+  set_int(o, 4)
+  p4 = o.passives
+  set_int(o, 5)
+  check("Passive Fähigkeiten only from Int 5 (Int 4: #{p4.inspect}, Int 5: #{o.passives.inspect})", p4 == [] && o.passives == [pas, skills[5]])
+  # guard bonus (Int 8, FE map)
+  a0 = $game_party.actors[0]
+  d0 = a0.pdef; m0 = a0.mdef
+  $game_temp.pet_guard = [a0]
+  check("squad bonus: Def #{d0}->#{a0.pdef}, Res #{m0}->#{a0.mdef}", a0.pdef == d0 + 2 && a0.mdef == m0 + 2)
+  $game_temp.pet_guard = nil
+
+  # battle AI
+  $game_troop.setup(1)
+  foes = $game_troop.enemies.select { |e| e.exist? }
+  log("  (skills: damage #{dmg}, heal #{heal}; troop 1: #{foes.size} enemies)")
+  def acts(o, n)
+    list = []
+    n.times { o.make_pet_action; a = o.current_action; list.push(a.kind == 0 ? [:attack, a.target_index] : [a.skill_id, a.target_index]) }
+    return list
+  end
+  o.sp = o.maxsp
+  set_int(o, 1)
+  l = acts(o, 60)
+  check("Int 1: attacks only (#{l.select { |x| x[0] != :attack }.size} skills in 60)", l.find { |x| x[0] != :attack } == nil)
+  set_int(o, 2)
+  l = acts(o, 200)
+  n = l.select { |x| x[0] != :attack }.size
+  check("Int 2: about 50 % skills (#{n} of 200)", n > 70 && n < 130)
+  o.sp = 0
+  l = acts(o, 40)
+  check("Int 2 without SP: attacks only", l.find { |x| x[0] != :attack } == nil)
+  o.sp = o.maxsp
+  set_int(o, 4)
+  foes.each { |e| e.hp = e.maxhp }
+  foes[0].hp = 1
+  log("  (enemies: " + foes.collect { |e| "#{e.index}:#{e.hp}" }.join(", ") + ")")
+  l = acts(o, 300)
+  top = l.uniq.collect { |x| [l.select { |y| y == x }.size, x] }.sort_by { |c| -c[0] }[0]
+  check("Int 4: best choice about 70 % (#{top[1].inspect} #{top[0]} of 300)", top[0] > 170 && top[0] < 250)
+  check("Int 4: a normal attack already kills -> no SP spent on a skill (overkill): #{top[1].inspect}", top[1][0] == :attack)
+  o.hp = o.maxhp * 4 / 10
+  set_int(o, 5)
+  l = acts(o, 60)
+  h5 = l.select { |x| x[0] == heal }.size
+  set_int(o, 6)
+  l = acts(o, 60)
+  h6 = l.select { |x| x[0] == heal }.size
+  check("below 50 % KP: Int 6 always heals (#{h6}/60), Int 5 not always (#{h5}/60)", h6 == 60 && h5 < 60)
 rescue Exception => e
   log("ERROR " + e.class.to_s + ": " + e.message + "\n" + (e.backtrace || [])[0, 10].join("\n"))
 end

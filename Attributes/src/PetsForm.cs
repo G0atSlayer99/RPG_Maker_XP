@@ -10,7 +10,8 @@ namespace XpAttributes
     /// <summary>
     /// "Pets – Begleiter": the Begleiter database (RPG Maker's Database can't get a new tab).
     /// Stored in Data/Attributes.rxdata, section "pets": { id => { "name", "max_level", "hp", "hp_max", ...,
-    /// "intel", "intel_max", "walk", "battler", "learnings" => "5:12;8:20", "hp_p1", "hp_p2", ... } }.
+    /// "intel", "intel_max", "walk", "battler", "learnings" => "5:12;8:20", "extra_skill" => 33 (Intelligenz 10),
+    /// "passives" => "40;41" (Passive Fähigkeiten, Intelligenz 5), "hp_p1", "hp_p2", ... } }.
     /// Graphics come from Graphics/PetWalk (map, 4 x 4 frames like Characters) and Graphics/PetBattlers.
     /// </summary>
     public class PetsForm : Form
@@ -19,13 +20,14 @@ namespace XpAttributes
         public const string WalkDir = "PetWalk";
         public const string BattlerDir = "PetBattlers";
         public const int ExpPerLevel = 100;
+        public const int MaxIntel = 10;
 
         /// <summary>Attributes of a Begleiter: the actor attributes plus Intelligenz.</summary>
         public static readonly PanelForm.StatDef[] Stats = BuildStats();
         static PanelForm.StatDef[] BuildStats()
         {
             var l = new List<PanelForm.StatDef>(PanelForm.ActorStats);
-            l.Add(new PanelForm.StatDef("intel", "Intelligenz", "1 – 100", 1, 100, -1, 1, "Effect not decided yet (comes later)."));
+            l.Add(new PanelForm.StatDef("intel", "Intelligenz", "1 – 10", 1, MaxIntel, -1, 1, "How smart the Begleiter acts (AI): 1 attacks only ... 10 learns the extra skill."));
             return l.ToArray();
         }
 
@@ -48,9 +50,9 @@ namespace XpAttributes
         readonly Panel page;
         readonly TextBox name;
         readonly NumericUpDown maxLevel, learnLevel;
-        readonly ComboBox walk, battler, learnSkill;
+        readonly ComboBox walk, battler, learnSkill, extraSkill, passiveSkill;
         readonly PictureBox walkPic, battlerPic;
-        readonly ListView learnings;
+        readonly ListView learnings, passives;
         readonly List<StatRow> stats = new List<StatRow>();
         readonly Label empty;
         int petId = -1;
@@ -166,7 +168,33 @@ namespace XpAttributes
             gs.Controls.Add(la);
             gs.Controls.Add(lr);
             page.Controls.Add(gs);
-            y += gs.Height + 12;
+            y += gs.Height + 8;
+
+            // Intelligenz 10: one extra skill
+            var gx = new GroupBox { Text = "Extra Skill via 10 Intelligenz", Location = new Point(6, y), Size = new Size(gw, 74) };
+            gx.Controls.Add(new Label { Text = "Learned as soon as Intelligenz reaches 10 (any level).", Location = new Point(10, 20), Size = new Size(316, 18), ForeColor = Color.DimGray });
+            extraSkill = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(10, 40), Width = 316 };
+            extraSkill.SelectedIndexChanged += ch;
+            gx.Controls.Add(extraSkill);
+            page.Controls.Add(gx);
+            y += gx.Height + 8;
+
+            // Intelligenz 5: passive skills (effects come later)
+            var gp = new GroupBox { Text = "Passive Fähigkeiten", Location = new Point(6, y), Size = new Size(gw, 214) };
+            gp.Controls.Add(new Label { Text = "Active from Intelligenz 5. Effects are defined later.", Location = new Point(10, 20), Size = new Size(316, 18), ForeColor = Color.DimGray });
+            passives = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false, Location = new Point(10, 40), Size = new Size(316, 120), HeaderStyle = ColumnHeaderStyle.Nonclickable };
+            passives.Columns.Add("Skill", 290);
+            gp.Controls.Add(passives);
+            passiveSkill = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(10, 172), Width = 218 };
+            gp.Controls.Add(passiveSkill);
+            var pa = new Button { Text = "Add", Location = new Point(234, 170), Size = new Size(44, 25) };
+            pa.Click += (s, e) => AddPassive();
+            var pr = new Button { Text = "Del", Location = new Point(282, 170), Size = new Size(44, 25) };
+            pr.Click += (s, e) => RemovePassive();
+            gp.Controls.Add(pa);
+            gp.Controls.Add(pr);
+            page.Controls.Add(gp);
+            y += gp.Height + 12;
             page.Controls.Add(new Label { Location = new Point(6, y), Size = new Size(10, 10) });   // bottom margin
         }
 
@@ -241,6 +269,8 @@ namespace XpAttributes
             c.Set(Section, id, "walk", "");
             c.Set(Section, id, "battler", "");
             c.Set(Section, id, "learnings", "");
+            c.Set(Section, id, "extra_skill", 0);
+            c.Set(Section, id, "passives", "");
         }
 
         public void NewPet()
@@ -320,6 +350,24 @@ namespace XpAttributes
                 if (learnSkill.Items.Count > 0) learnSkill.SelectedIndex = 0;
                 learnSkill.EndUpdate();
                 ShowLearnings(p);
+                int extra = (int)c.D(Section, id, "extra_skill", 0);
+                extraSkill.BeginUpdate();
+                extraSkill.Items.Clear();
+                extraSkill.Items.Add("(none)");
+                extraSkill.SelectedIndex = 0;
+                passiveSkill.BeginUpdate();
+                passiveSkill.Items.Clear();
+                foreach (var s in p.List("skills"))
+                {
+                    var it = new PetItem { Id = s.Id, Name = s.Name };
+                    extraSkill.Items.Add(it);
+                    if (s.Id == extra) extraSkill.SelectedItem = it;
+                    passiveSkill.Items.Add(new PetItem { Id = s.Id, Name = s.Name });
+                }
+                if (passiveSkill.Items.Count > 0) passiveSkill.SelectedIndex = 0;
+                passiveSkill.EndUpdate();
+                extraSkill.EndUpdate();
+                ShowPassives(p);
             }
             finally { loading = false; }
             ShowPreview(walkPic, p, WalkDir, c.S(Section, id, "walk", ""), true);
@@ -422,6 +470,63 @@ namespace XpAttributes
             ShowLearnings(p);
         }
 
+        static List<int> ParseIds(string text)
+        {
+            var l = new List<int>();
+            foreach (string part in (text ?? "").Split(';'))
+            {
+                int id;
+                if (int.TryParse(part, out id) && id > 0 && !l.Contains(id)) l.Add(id);
+            }
+            return l;
+        }
+
+        static string JoinIds(List<int> l)
+        {
+            var parts = new List<string>();
+            foreach (int i in l) parts.Add(i.ToString(CultureInfo.InvariantCulture));
+            return string.Join(";", parts.ToArray());
+        }
+
+        void ShowPassives(Project p)
+        {
+            passives.BeginUpdate();
+            passives.Items.Clear();
+            var skills = p.List("skills");
+            foreach (int id in ParseIds(p.Config.S(Section, petId, "passives", "")))
+            {
+                string nm = "?";
+                foreach (var s in skills) if (s.Id == id) nm = s.Name;
+                var it = new ListViewItem(id.ToString("000") + ": " + nm);
+                it.Tag = id;
+                passives.Items.Add(it);
+            }
+            passives.EndUpdate();
+        }
+
+        public void AddPassive()
+        {
+            var p = ctl.Project;
+            var sk = passiveSkill.SelectedItem as PetItem;
+            if (p == null || petId < 1 || sk == null) return;
+            var l = ParseIds(p.Config.S(Section, petId, "passives", ""));
+            if (!l.Contains(sk.Id)) l.Add(sk.Id);
+            p.Config.Set(Section, petId, "passives", JoinIds(l));
+            ctl.ScheduleSave();
+            ShowPassives(p);
+        }
+
+        void RemovePassive()
+        {
+            var p = ctl.Project;
+            if (p == null || petId < 1 || passives.SelectedItems.Count == 0) return;
+            var l = ParseIds(p.Config.S(Section, petId, "passives", ""));
+            l.Remove((int)passives.SelectedItems[0].Tag);
+            p.Config.Set(Section, petId, "passives", JoinIds(l));
+            ctl.ScheduleSave();
+            ShowPassives(p);
+        }
+
         void OnEdited(object sender)
         {
             if (loading) return;
@@ -451,6 +556,11 @@ namespace XpAttributes
                 c.Set(Section, petId, "battler", f);
                 ShowPreview(battlerPic, p, BattlerDir, f, false);
             }
+            else if (sender == extraSkill)
+            {
+                var it = extraSkill.SelectedItem as PetItem;
+                c.Set(Section, petId, "extra_skill", it == null ? 0 : it.Id);
+            }
             else
                 foreach (var r in stats)
                 {
@@ -479,6 +589,13 @@ namespace XpAttributes
             i = battler.Items.IndexOf(b);
             if (i >= 0) battler.SelectedIndex = i;
         }
+        public void TestExtra(int skillIndex) { if (skillIndex + 1 < extraSkill.Items.Count) extraSkill.SelectedIndex = skillIndex + 1; }
+        public void TestPassive(int skillIndex)
+        {
+            if (skillIndex < passiveSkill.Items.Count) passiveSkill.SelectedIndex = skillIndex;
+            AddPassive();
+        }
+        public void TestScrollBottom() { page.AutoScrollPosition = new Point(0, 100000); page.PerformLayout(); Application.DoEvents(); }
         public int CurrentId { get { return petId; } }
     }
 }
