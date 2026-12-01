@@ -120,7 +120,11 @@ begin
   check("Right at the end stays", s.col == 3)
   $scene = s
   key(s, Input::C)
-  check("C on Begleiter -> placeholder", s.placeholder != nil)
+  if defined?(Pets)
+    check("C on the Begleiter slot -> Begleiter list for this group", s.pet_list != nil && s.pet_list.none?)
+  else
+    check("C on Begleiter -> placeholder", s.placeholder != nil)
+  end
   key(s, Input::B)
   key(s, Input::LEFT)
   key(s, Input::DOWN)

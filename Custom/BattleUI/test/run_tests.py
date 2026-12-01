@@ -20,6 +20,7 @@ from run_tests import png_write, use_rgss_player, MUTE
 
 SCRIPTS = [  # name, after, file
     ('Attributes', None, os.path.join(ROOT, 'Attributes', 'Attributes.rb')),
+    ('Pets', 'Attributes', os.path.join(CUSTOM, 'Pets', 'pets.rb')),
     ('FE Tactics', None, os.path.join(CUSTOM, 'FETactics', 'fe_tactics.rb')),
     ('Status Screen', None, None),
     ('Level Up', 'Status Screen', os.path.join(CUSTOM, 'LevelUp', 'levelup_screen.rb')),

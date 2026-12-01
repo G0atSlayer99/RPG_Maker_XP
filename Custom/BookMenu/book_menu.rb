@@ -6,7 +6,10 @@
 #                Speichern, Spiel Verlassen; Spielzeit and money boxes
 #    right page  Gruppen: the party in groups of up to 3 characters plus one
 #                Begleiter slot. The first character of a group is its leader.
-#  Einheiten, Begleiter and Options open an empty placeholder window for now.
+#  Einheiten and Options open an empty placeholder window for now.
+#  Begleiter (needs the "Pets" script): the list of the party's Begleiter;
+#  choose one, then a group row to assign it (C on its own row removes it).
+#  C on the paw slot of a group opens the list for that group.
 #
 #  Groups are kept in Game_Party (saved with the game) and follow the party:
 #  new party members take the first free character spot, removed ones leave.
@@ -276,10 +279,11 @@ class Game_Party
     return @menu_groups
   end
   #--------------------------------------------------------------------------
-  # * Begleiter of a group (none yet)
+  # * Begleiter of a group (Game_Pet, nil = none; needs the "Pets" script)
   #--------------------------------------------------------------------------
   def menu_companion(group_index)
-    return nil
+    return nil unless respond_to?(:pet_of_group)
+    return pet_of_group(group_index)
   end
 end
 
@@ -327,7 +331,7 @@ end
 #==============================================================================
 class Scene_Menu
   include BookMenu
-  attr_reader :sprites, :focus, :row, :col, :top, :rows, :placeholder
+  attr_reader :sprites, :focus, :row, :col, :top, :rows, :placeholder, :pet_list, :pick_pet
   attr_reader :index
   #--------------------------------------------------------------------------
   # * menu_index: index of the default menu (0 Item ... 5 End), as the
@@ -387,6 +391,8 @@ class Scene_Menu
   #--------------------------------------------------------------------------
   def dispose
     close_placeholder
+    close_pet_list
+    close_pet_help
     @cursor.bitmap.dispose if @cursor.bitmap != nil
     if @row_cache != nil
       @row_cache.values.each { |b| b.dispose }
@@ -597,6 +603,11 @@ class Scene_Menu
       leader = (k == 0)
       add_walker($game_actors[id], SLOT_X[k], y + FOOT_Y + (leader ? 1 : 2), leader ? 1.5 : 1.25)
     end
+    pet = $game_party.menu_companion(r["n"] - 1)
+    if pet != nil
+      src = Pets.walk_bitmap(pet.pet_id)
+      add_walker_bitmap(src, SLOT_X[3], y + FOOT_Y + 2, 1.25) if src != nil
+    end
   end
   #--------------------------------------------------------------------------
   #--------------------------------------------------------------------------
@@ -735,9 +746,17 @@ class Scene_Menu
     end
     # Begleiter slot
     cx = SLOT_X[3]
-    blt_center(b, "companion", cx, y + 50)
-    p.font(12, false, true, INK2)
-    p.text(cx, y + NAME_Y, "Begleiter", 1)
+    pet = $game_party.menu_companion(r["n"] - 1)
+    if pet != nil
+      blt_center(b, "shadow", cx, y + FOOT_Y)
+      draw_name_level(p, cx, y + NAME_Y, pet, INK)
+      p.font(11, false, true, INK2)
+      p.text(cx, y + NAME_Y + 12, "Begleiter", 1)
+    else
+      blt_center(b, "companion", cx, y + 50)
+      p.font(12, false, true, INK2)
+      p.text(cx, y + NAME_Y, "Begleiter", 1)
+    end
   end
   #--------------------------------------------------------------------------
   def draw_empty_row(b, r, y)
@@ -752,7 +771,9 @@ class Scene_Menu
   def add_walker(actor, x, y, zoom)
     name = actor.character_name
     return if name == nil or name == ""
-    src = RPG::Cache.character(name, actor.character_hue)
+    add_walker_bitmap(RPG::Cache.character(name, actor.character_hue), x, y, zoom)
+  end
+  def add_walker_bitmap(src, x, y, zoom)
     cw = src.width / 4
     ch = src.height / 4
     zoom = [zoom, (FOOT_Y - 4).to_f / ch, 78.0 / cw].min   # stay inside the row and slot
@@ -819,6 +840,125 @@ class Scene_Menu
   end
 
   #--------------------------------------------------------------------------
+  # * Begleiter: list window; row = group row it was opened for (nil: from
+  #   the left menu, then a group is chosen afterwards)
+  #--------------------------------------------------------------------------
+  def open_pet_list(row)
+    @pet_list_row = row
+    pets = $game_party.pets
+    @pet_list = Window_PetList.new(pets, row != nil)
+    if row != nil
+      cur = $game_party.menu_companion(@rows[row]["n"] - 1)
+      i = cur != nil ? pets.index(cur) : nil
+      @pet_list.index = i != nil ? i + 1 : 0
+    end
+    show_pet_help(row != nil ? "Begleiter für Gruppe " + BookMenu.roman(@rows[row]["n"]) + " wählen" : "Begleiter wählen")
+  end
+  def close_pet_list
+    return if @pet_list == nil
+    @pet_list.dispose
+    @pet_list = nil
+  end
+  def show_pet_help(text)
+    if @pet_help == nil
+      @pet_help = Window_Help.new
+      @pet_help.width = 420
+      @pet_help.x = 200
+      @pet_help.y = 416
+      @pet_help.contents.dispose
+      @pet_help.contents = Bitmap.new(388, 32)
+      @pet_help.z = Z + 60
+    end
+    @pet_help.set_text(text, 1)
+  end
+  def close_pet_help
+    return if @pet_help == nil
+    @pet_help.dispose
+    @pet_help = nil
+  end
+  # after an assignment: rows redrawn
+  def redraw_groups
+    if @row_cache != nil
+      @row_cache.values.each { |b| b.dispose }
+      @row_cache = {}
+    end
+    draw_list
+  end
+  def group_rows
+    list = []
+    @rows.each_with_index { |r, i| list.push(i) if r["type"] == :group }
+    return list
+  end
+  def update_pet_list
+    @pet_list.update
+    if Input.trigger?(Input::B)
+      $game_system.se_play($data_system.cancel_se)
+      close_pet_list
+      close_pet_help
+      return
+    end
+    return unless Input.trigger?(Input::C)
+    pet = @pet_list.pet
+    if @pet_list_row != nil
+      # from a group's paw slot: assign right away (nil = no Begleiter)
+      $game_system.se_play($data_system.decision_se)
+      $game_party.assign_pet(pet != nil ? pet.pet_id : nil, @rows[@pet_list_row]["n"] - 1) if pet != nil or @pet_list.none?
+      close_pet_list
+      close_pet_help
+      redraw_groups
+      return
+    end
+    if pet == nil or group_rows.empty?
+      $game_system.se_play($data_system.buzzer_se)
+      return
+    end
+    # from the left menu: now choose the group
+    $game_system.se_play($data_system.decision_se)
+    @pick_pet = pet
+    close_pet_list
+    g = $game_party.pet_group_index(pet.pet_id)
+    rows = group_rows
+    @row = (g != nil and rows.include?(g)) ? g : rows[0]
+    @col = 3
+    @want_col = 3
+    scroll_to_row
+    draw_list
+    set_focus(:groups)
+    show_pet_help("Gruppe für " + pet.name + " wählen")
+  end
+  def update_pick_group
+    if Input.trigger?(Input::B)
+      $game_system.se_play($data_system.cancel_se)
+      @pick_pet = nil
+      set_focus(:left)
+      open_pet_list(nil)
+      return
+    end
+    rows = group_rows
+    if Input.repeat?(Input::DOWN) or Input.repeat?(Input::UP)
+      i = rows.index(@row) || 0
+      i += Input.repeat?(Input::DOWN) ? 1 : -1
+      if i >= 0 and i < rows.size
+        $game_system.se_play($data_system.cursor_se)
+        move_to(rows[i], 3)
+      end
+      return
+    end
+    return unless Input.trigger?(Input::C)
+    $game_system.se_play($data_system.decision_se)
+    g = @rows[@row]["n"] - 1
+    if $game_party.pet_groups[g] == @pick_pet.pet_id
+      $game_party.assign_pet(nil, g)          # its own group again: removed
+    else
+      $game_party.assign_pet(@pick_pet.pet_id, g)
+    end
+    @pick_pet = nil
+    close_pet_help
+    redraw_groups
+    set_focus(:left)
+  end
+
+  #--------------------------------------------------------------------------
   # * Frame update
   #--------------------------------------------------------------------------
   def update
@@ -834,6 +974,14 @@ class Scene_Menu
         $game_system.se_play($data_system.cancel_se)
         close_placeholder
       end
+      return
+    end
+    if @pet_list != nil
+      update_pet_list
+      return
+    end
+    if @pick_pet != nil
+      update_pick_group
       return
     end
     if @focus == :left
@@ -893,7 +1041,15 @@ class Scene_Menu
         end
         $game_system.se_play($data_system.decision_se)
         $scene = Scene_Item.new
-      when 1, 2, 4   # Einheiten, Begleiter, Options
+      when 2   # Begleiter
+        if !defined?(Pets)
+          $game_system.se_play($data_system.decision_se)
+          open_placeholder
+          return
+        end
+        $game_system.se_play($data_system.decision_se)
+        open_pet_list(nil)
+      when 1, 4   # Einheiten, Options
         $game_system.se_play($data_system.decision_se)
         open_placeholder
       when 3   # Status
@@ -976,7 +1132,11 @@ class Scene_Menu
         end
       elsif @col == 3
         $game_system.se_play($data_system.decision_se)
-        open_placeholder
+        if defined?(Pets)
+          open_pet_list(@row)
+        else
+          open_placeholder
+        end
       elsif r["ids"][@col] == nil
         $game_system.se_play($data_system.buzzer_se)
       else
@@ -996,5 +1156,89 @@ class Window_SaveFile < Window_Base
   def refresh
     @characters = @characters[0, 1] if @characters.is_a?(Array) and @characters.size > 1
     bookmenu_refresh
+  end
+end
+
+#==============================================================================
+# ** Window_PetList - the party's Begleiter (menu "Begleiter")
+#==============================================================================
+class Window_PetList < Window_Selectable
+  ROW = 40
+  def initialize(pets, with_none)
+    @pets = pets
+    @with_none = with_none
+    n = pets.size + (with_none ? 1 : 0)
+    @empty = (n == 0)
+    n = 1 if n == 0
+    super(212, 76, 396, [n * ROW + 32, 336].min)
+    @item_max = n
+    self.contents = Bitmap.new(width - 32, n * ROW)
+    self.z = BookMenu::Z + 50
+    self.index = 0
+    refresh
+  end
+  # chosen Begleiter (nil: "Kein Begleiter" or empty list)
+  def pet
+    return nil if @empty
+    i = @with_none ? @index - 1 : @index
+    return i < 0 ? nil : @pets[i]
+  end
+  def none?
+    return (@with_none and @index == 0)
+  end
+  def refresh
+    c = self.contents
+    c.clear
+    if @empty
+      c.font.color = disabled_color
+      c.draw_text(8, 4, c.width - 16, 32, "Noch keine Begleiter")
+      return
+    end
+    y = 0
+    if @with_none
+      c.font.color = normal_color
+      c.draw_text(48, y + 4, 300, 32, "Kein Begleiter")
+      y += ROW
+    end
+    for pet in @pets
+      src = Pets.walk_bitmap(pet.pet_id)
+      if src != nil
+        cw = src.width / 4
+        ch = src.height / 4
+        z = [32.0 / cw, 36.0 / ch, 1.0].min
+        w = (cw * z).round
+        h = (ch * z).round
+        c.stretch_blt(Rect.new(20 - w / 2, y + ROW - 2 - h, w, h), src, Rect.new(0, 0, cw, ch))
+      end
+      c.font.color = normal_color
+      c.font.size = 22
+      c.draw_text(48, y + 4, 170, 32, pet.name + " Lvl. " + pet.level.to_s)
+      c.font.size = 18
+      c.draw_text(200, y + 6, 80, 32, pet.hp.to_s + "/" + pet.maxhp.to_s, 2)
+      g = $game_party.pet_group_index(pet.pet_id)
+      c.font.color = g != nil ? system_color : disabled_color
+      c.draw_text(282, y + 6, 80, 32, g != nil ? "Gruppe " + BookMenu.roman(g + 1) : "—", 2)
+      c.font.size = 22
+      y += ROW
+    end
+  end
+  def top_row
+    return self.oy / ROW
+  end
+  def top_row=(row)
+    row = [[row, 0].max, [@item_max - page_row_max, 0].max].min
+    self.oy = row * ROW
+  end
+  def page_row_max
+    return (self.height - 32) / ROW
+  end
+  def update_cursor_rect
+    if @index < 0
+      self.cursor_rect.empty
+      return
+    end
+    self.top_row = @index if @index < top_row
+    self.top_row = @index - (page_row_max - 1) if @index > top_row + (page_row_max - 1)
+    self.cursor_rect.set(0, @index * ROW - self.oy, self.width - 32, ROW)
   end
 end
