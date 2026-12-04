@@ -549,7 +549,11 @@ module FE_Reward
         r["bar"] = new_sprite(new_bitmap(BOX_W, BOX_H), x, @y, 1)
         r["bar"].opacity = r["dead"] ? 130 : 255
         draw_bar(r)
-        lv = new_sprite(lvup_bitmap, x + BOX_W / 2, @y - 12, 3)
+        if side   # left of the box (the enemy side is empty at victory)
+          lv = new_sprite(lvup_bitmap, x - 56, @y + BOX_H / 2 - 2, 4)
+        else
+          lv = new_sprite(lvup_bitmap, x + BOX_W / 2, @y - 12, 3)
+        end
         lv.ox = lv.bitmap.width / 2
         lv.oy = lv.bitmap.height / 2
         lv.visible = false
@@ -606,7 +610,22 @@ module FE_Reward
       b.font.color = color
       b.draw_text(x, y, w, h, text, align)
     end
+    # Look of the "Battle UI" script (green panel, gold border, stitch line)
+    def styled?
+      return (defined?(BattleUI) != nil and BattleUI.respond_to?(:cream_field))
+    end
     def draw_box(b, r)
+      if styled?
+        BattleUI.book_panel(b, 0, 0, BOX_W - 4, BOX_H - 4)
+        col = r["dead"] ? BattleUI::SUB_TEXT : BattleUI::NAME_GOLD
+        BattleUI.draw_sc(b, 10, 5, BOX_W - 64, 18, r["actor"].name, 14, col)
+        if r["dead"]
+          BattleUI.draw_body(b, 10, 32, BOX_W - 24, 15, "-", 12, BattleUI::SUB_TEXT, 2)
+        elsif r["gain"] > 0
+          BattleUI.draw_body(b, 10, 32, BOX_W - 24, 15, "+" + r["gain"].to_s + " EXP", 12, BattleUI::CREAM, 2, true)
+        end
+        return
+      end
       box_fill(b, Color.new(255, 230, 170, 120))
       b.fill_rect(1, 1, b.width - 2, b.height - 2, Color.new(0, 0, 0, 0))
       b.fill_rect(1, 1, b.width - 2, b.height - 2, Color.new(10, 8, 6, 190))
@@ -627,6 +646,17 @@ module FE_Reward
     def draw_bar(r)
       b = r["bar"].bitmap
       b.clear
+      if styled?
+        col = r["dead"] ? BattleUI::SUB_TEXT : BattleUI::CREAM
+        BattleUI.draw_body(b, 10, 5, BOX_W - 24, 18, "Lvl. " + r["lv"].to_s, 12, col, 2, true)
+        bw = BOX_W - 24
+        BattleUI.fill_round(b, 10, 24, bw, 7, BattleUI::GREEN_TRACK)
+        return if r["dead"]
+        w = ((bw - 2) * rate(r)).round
+        b.fill_rect(11, 25, w, 5, BattleUI::GOLD) if w > 0
+        b.fill_rect(11, 25, w, 2, BattleUI::GOLD_BRIGHT) if w > 0
+        return
+      end
       b.font.size = 14
       b.font.bold = true
       b.font.color = r["dead"] ? Color.new(160, 160, 160) : Color.new(255, 255, 255)
@@ -638,6 +668,14 @@ module FE_Reward
       b.fill_rect(9, 27, w, 2, Color.new(255, 240, 170)) if w > 0
     end
     def lvup_bitmap
+      if styled?
+        b = new_bitmap(120, 30)
+        BattleUI.fill_round(b, 13, 4, 96, 24, Color.new(0, 0, 0, 80))
+        BattleUI.cream_field(b, 11, 2, 96, 24)
+        BattleUI.triangle(b, :right, 24, 14, 6, 4, BattleUI::DARK_RED)
+        BattleUI.draw_italic(b, 26, 2, 78, 24, "LVL UP!", 15, BattleUI::DARK_RED, 1)
+        return b
+      end
       b = new_bitmap(120, 30)
       b.font.size = 20
       b.font.bold = true
@@ -645,6 +683,12 @@ module FE_Reward
       return b
     end
     def gold_bitmap
+      if styled?
+        b = new_bitmap(150, 34)
+        BattleUI.book_panel(b, 0, 0, 146, 30)
+        BattleUI.draw_sc(b, 0, 1, 146, 28, "+" + @gold.to_s + " G", 16, BattleUI::NAME_GOLD, 1)
+        return b
+      end
       b = new_bitmap(150, 34)
       box_fill(b, Color.new(10, 8, 6, 200))
       b.font.size = 20

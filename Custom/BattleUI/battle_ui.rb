@@ -1,5 +1,5 @@
 #==============================================================================
-# ** Battle UI  v1.0
+# ** Battle UI  v1.1
 #------------------------------------------------------------------------------
 #  Side-view battle screen for every battle (normal battles, battle tests and
 #  the FE Tactics fights). Place it below "Book Menu", above "Main".
@@ -10,7 +10,12 @@
 #  - No Fight / Escape window. Every round all fighters act in turn order
 #    (Spd, then Luck, then party first - script "Attributes"); when a party
 #    member's turn comes, the command window opens and they act right away.
-#  - Commands: Angreifen, Skill, Item, Checken (Checken: placeholder).
+#  - Commands: Angreifen, Skill, Item, Checken (Checken: placeholder) in a
+#    panel next to the active character (arrow pointing at it, slow sway,
+#    the field under the cursor fades to cream and glows). Skill and Item
+#    open a list in the same place; the description shows in the top bar.
+#  - "Zugreihenfolge" panel top right: everyone in turn order (Spd), the one
+#    whose turn it is and the target under the cursor are highlighted.
 #  - Targeting with gold corner brackets and a preview window (KP after the
 #    hit, Schaden, Treffer, Krit). Skills that hit all enemies target all of
 #    them at once with one small preview window each.
@@ -43,12 +48,34 @@ module BattleUI
   PLATE_W   = 100
   PLATE_H   = 28
   PLATE_GAP = 4              # space between the KP plate and the head
-  #--- Command window (top right) -------------------------------------------
-  COMMAND_W      = 220
-  COMMAND_H      = 110
-  COMMAND_MARGIN = 10
+  #--- Command menu next to the active character -----------------------------
+  MENU_W         = 95       # panel width (commands)
+  MENU_HEAD_H    = 22       # name line at the top
+  MENU_ROW_H     = 20       # one field (width: panel width - 12)
+  MENU_ROW_GAP   = 3
+  MENU_GAP       = 12       # space between the character and the panel (arrow)
+  MENU_ARROW_W   = 11
+  MENU_ARROW_H   = 16
+  MENU_MARGIN    = 4        # distance to the screen edge
+  MENU_FONT      = 15
+  LIST_W         = 150      # Skill / Item list (same place as the menu)
+  LIST_ROWS      = 6        # rows shown at once, the list scrolls when longer
+  SWAY_AMPLITUDE = 5        # px the panel drifts left / right
+  SWAY_SECONDS   = 3.0      # one full right -> left -> right cycle
+  GLOW_SECONDS   = 1.2      # one glow pulse of a highlighted field
+  GLOW_STRENGTH  = 70       # 0-255: how far the highlight blends to warm gold
+  FADE_FRAMES    = 6        # colour change when the cursor moves
+  MENU_SLIDE_FRAMES = 10    # panel slides to the next character
+  DIM_OPACITY    = 160      # panel while a target is chosen
   COMMANDS  = ["Angreifen", "Skill", "Item", "Checken"]
-  TURN_TEXT = "ist am Zug"
+  #--- Turn order panel ("Zugreihenfolge", top right) ------------------------
+  TURN_PANEL_X = 543
+  TURN_PANEL_Y = 8
+  TURN_PANEL_W = 88
+  TURN_HEAD_H  = 18
+  TURN_ROW_H   = 15
+  TURN_MAX     = 8          # entries shown at most
+  PORTRAIT     = 12         # mini portrait (head of the battle graphic)
   #--- Texts ----------------------------------------------------------------
   TEXT_ATTACK      = "Angreifen"
   TEXT_SKILL       = "Skill"
@@ -62,12 +89,17 @@ module BattleUI
   TEXT_CRIT        = "Krit"
   CHECK_TITLE      = "Checken"
   CHECK_TEXT       = "Noch nicht verfügbar."
+  CHECK_OK         = "Zurück"
+  TEXT_SP          = "SP"
+  TEXT_NO_SKILLS   = "Keine Skills"
+  TEXT_NO_ITEMS    = "Keine Items"
+  TURN_TITLE       = "Zugreihenfolge"
   #--- Sizes ----------------------------------------------------------------
   INFO_W  = 180      # single target preview window
   INFO_H  = 136
   # area skills: one window per enemy in a column in the middle, row = slot
-  COLUMN_X = 251
-  COLUMN_W = 136
+  COLUMN_X = 249
+  COLUMN_W = 124   # right edge stays left of the party (Niro starts at x 375)
   COLUMN_H = 98
   COLUMN_Y = [93, 201, 309]  # rows for Enemy I, II, III
   ROMAN    = ["I", "II", "III", "IV", "V", "VI"]
@@ -80,7 +112,8 @@ module BattleUI
   BRACKET_PULSE = 3   # px the corners move out and back (grow / shrink)
   BRACKET_SIZE = 3
   BRACKET_PAD  = 6
-  BAR_Y   = 10       # top bar ("Angreifen · Ziel wählen")
+  BAR_Y   = 10       # top bar ("Angreifen · Ziel wählen", descriptions)
+  BAR_MAX_W = 430    # the top bar never reaches the turn order panel
   HUD_Z   = 150      # windows of this script (above the battle sprites)
   # FE Tactics: EXP / gold boxes after a fight (one column in the middle)
   REWARD_X    = 250
@@ -101,7 +134,9 @@ module BattleUI
   end
   GOLD        = rgb("C9A04A")
   GOLD_BRIGHT = rgb("F6D46A")
-  STITCH      = rgb("8C7A3E")
+  STITCH      = rgb("A8873F")
+  EDGE        = rgb("2B1E0C")
+  GLOW_GOLD   = rgb("FFD27A")
   NAME_GOLD   = rgb("E8C877")
   CREAM       = rgb("F1EEDC")
   SUB_TEXT    = rgb("B9CBBF")
@@ -408,11 +443,14 @@ module BattleUI
     end
   end
 
-  # Green "book" panel: shadow, gold border, green inside, dashed stitch
+  # Green "book" panel: shadow, dark edge, gold border, green inside, dashed
+  # gold stitch line
   def self.book_panel(b, x, y, w, h, border = 2, stitch_inset = 5)
     fill_round(b, x + 3, y + 3, w, h, SHADOW)
-    fill_round(b, x, y, w, h, GOLD)
-    b.fill_rect(x + border, y + border, w - border * 2, h - border * 2, GREEN_BG)
+    fill_round(b, x, y, w, h, EDGE)
+    fill_round(b, x + 1, y + 1, w - 2, h - 2, GOLD)
+    b.fill_rect(x + border + 1, y + border + 1, w - border * 2 - 2, h - border * 2 - 2, EDGE)
+    b.fill_rect(x + border + 2, y + border + 2, w - border * 2 - 4, h - border * 2 - 4, GREEN_BG)
     if stitch_inset > 0
       stitch(b, x + stitch_inset, y + stitch_inset, w - stitch_inset * 2,
              h - stitch_inset * 2, STITCH)
@@ -612,17 +650,123 @@ module BattleUI
     return b
   end
 
-  # Top bar ("Angreifen · Ziel wählen")
-  def self.bar_bitmap(text)
+  # Top bar ("Angreifen · Ziel wählen", skill / item descriptions)
+  def self.bar_bitmap(text, size = 17)
     tmp = Bitmap.new(32, 32)
-    tw = sc_width(tmp, text, 17)
+    tw = sc_width(tmp, text, size)
     tmp.dispose
-    w = tw + 48
+    w = [tw + 56, BAR_MAX_W].min
     h = 36
     b = Bitmap.new(w + 4, h + 4)
     book_panel(b, 0, 0, w, h)
-    draw_sc(b, 0, 1, w, h - 2, text, 17, NAME_GOLD, 1)
+    diamond(b, 15, h / 2, 3, GOLD)
+    diamond(b, w - 16, h / 2, 3, GOLD)
+    draw_sc(b, 24, 1, w - 48, h - 2, text, size, NAME_GOLD, 1)
     return b
+  end
+
+  # Small diamond (ornament)
+  def self.diamond(b, cx, cy, r, color)
+    for k in 0..r
+      b.fill_rect(cx - (r - k), cy - k, (r - k) * 2 + 1, 1, color)
+      b.fill_rect(cx - (r - k), cy + k, (r - k) * 2 + 1, 1, color)
+    end
+  end
+
+  # Glow pulse: 0.0 .. 1.0 .. 0.0 once per GLOW_SECONDS (frame counter t)
+  def self.glow(t)
+    n = GLOW_SECONDS * Graphics.frame_rate
+    return (1 - Math.cos(2 * Math::PI * t / n)) / 2.0
+  end
+  def self.glow_color(t)
+    c = GLOW_GOLD
+    return Color.new(c.red, c.green, c.blue, (GLOW_STRENGTH * glow(t)).round)
+  end
+
+  # Text with the highlight look (italic, dark red)
+  def self.draw_italic(b, x, y, w, h, text, size, color, align = 0)
+    b.font.name = head_font
+    b.font.size = size
+    b.font.bold = false
+    b.font.italic = true
+    b.font.color = color
+    b.draw_text(x, y, w, h, text, align)
+    b.font.italic = false
+  end
+
+  # Highlighted field: gold border, cream inside
+  def self.cream_field(b, x, y, w, h)
+    fill_round(b, x, y, w, h, GOLD)
+    b.fill_rect(x + 1, y + 1, w - 2, h - 2, PARCHMENT)
+  end
+  # Normal field: green line, dark green inside
+  def self.green_field(b, x, y, w, h)
+    fill_round(b, x, y, w, h, GREEN_LINE)
+    b.fill_rect(x + 1, y + 1, w - 2, h - 2, BUTTON)
+  end
+
+  # Fighters on screen (party in the battle, living enemies)
+  def self.fighters
+    list = $game_party.actors.select { |a| slot_pos(a) != nil }
+    list += $game_troop.enemies.select { |e| slot_pos(e) != nil and e.exist? }
+    return list
+  end
+
+  # Turn order of this round: Spd, then Luck, then party first (script
+  # "Attributes"); fallen fighters are left out
+  def self.turn_order
+    list = []
+    $game_party.actors.each_with_index { |a, i| list.push([a, 0, i]) if a.bui_slot != nil and !a.dead? }
+    $game_troop.enemies.each_with_index { |e, i| list.push([e, 1, i]) if e.bui_slot != nil and e.exist? }
+    list = list.sort_by { |x| [-x[0].agi, -x[0].luck, x[1], x[2]] }
+    return list.collect { |x| x[0] }
+  end
+
+  # Mini portrait: the head of the battle graphic (the busiest PORTRAIT-sized
+  # square near the top of the visible part), cached per graphic
+  def self.portrait(b)
+    key = b.battler_name.to_s + "/" + b.battler_hue.to_s
+    @portraits = {} if @portraits == nil
+    old = @portraits[key]
+    return old if old != nil and !old.disposed?
+    out = Bitmap.new(PORTRAIT, PORTRAIT)
+    @portraits[key] = out
+    begin
+      bmp = RPG::Cache.battler(b.battler_name, b.battler_hue)
+    rescue Exception
+      out.fill_rect(out.rect, b.is_a?(Game_Enemy) ? RED_BAR : GREEN_BAR)
+      return out
+    end
+    g = graphic(b)
+    side = [[(g[4] * 0.45).round, (g[5] * 0.3).round].min, 8].max
+    side = [side, g[4], g[5]].min
+    top = g[3] + (g[5] * 0.04).round
+    cols = Array.new(g[0] + 1, 0)
+    y = top
+    while y < [top + side, g[1]].min
+      x = g[2]
+      while x < g[2] + g[4]
+        a = bmp.get_pixel(x, y).alpha
+        cols[x] += 1 if a > 40
+        x += 1
+      end
+      y += 2
+    end
+    best = g[2]
+    top_n = -1
+    n = 0
+    x = g[2]
+    while x < g[2] + g[4]
+      n += cols[x]
+      n -= cols[x - side] if x - side >= g[2]
+      if x - side + 1 >= g[2] and n > top_n
+        top_n = n
+        best = x - side + 1
+      end
+      x += 1
+    end
+    out.stretch_blt(out.rect, bmp, Rect.new(best, top, side, side))
+    return out
   end
 
   # Tail (pointer) of a preview window; m = margin around the panel
@@ -730,9 +874,9 @@ module BattleUI
     hp_bar(b, 11, 54, w - 22, 7, pv["hp"], pv["after"], pv["maxhp"], RED_TRACK, RED_BAR, LOSS)
     labels = [TEXT_DAMAGE, TEXT_HIT, TEXT_CRIT]
     values = [pv["dmg"].to_s, pv["hit"].to_s + "%", pv["crit"].to_s + "%"]
-    bw = (w - 22 - 6) / 3
+    bw = (w - 18 - 6) / 3
     for i in 0...3
-      bx = 11 + i * (bw + 3)
+      bx = 9 + i * (bw + 3)
       by = 64
       fill_round(b, bx, by, bw, 27, GREEN_LINE)
       b.fill_rect(bx + 1, by + 1, bw - 2, 25, BUTTON)
@@ -755,70 +899,526 @@ module BattleUI
   end
 
   #==========================================================================
-  # ** BattleUI::CommandPanel - Angreifen / Skill / Item / Checken (2 x 2)
-  #     Stands in for @actor_command_window (active, visible, index, update).
+  # ** BattleUI::SidePanel - panel next to the active character: an arrow
+  #    that points at it, a slow sway, the field under the cursor fades to
+  #    cream and glows. Base of the command menu and the Skill / Item lists.
   #==========================================================================
-  class CommandPanel < Sprite
-    attr_reader   :index, :active
-    attr_accessor :back_opacity
-    def initialize(viewport)
-      super(viewport)
-      self.bitmap = Bitmap.new(COMMAND_W + 4, COMMAND_H + 4)
-      self.x = 640 - COMMAND_MARGIN - COMMAND_W
-      self.y = COMMAND_MARGIN
-      self.visible = false
+  class SidePanel
+    attr_reader :index, :active, :visible, :dim, :x, :y, :side, :battler
+    @@last_pos = nil        # where the last panel stood (slide from there)
+    def self.forget_position; @@last_pos = nil; end
+    def initialize(viewport, w)
+      @vp = viewport
+      @w = w
+      @rows = []            # [text, right text, enabled]
+      @title = ""
+      @title_right = ""
+      @align = 1            # 1: centred text (commands), 0: list with right text
+      @max_rows = 4
+      @top = 0
       @index = 0
       @active = false
+      @visible = false
+      @dim = false
+      @t = 0                # sway frames
+      @g = 0                # glow frames
+      @side = :left
+      @x = 0
+      @y = 0
+      @ay = 0
+      @slide = nil          # [from x, from y, frames left]
+      @battler = nil
+      @base = Sprite.new(@vp)
+      @base.z = 6               # below preview windows (10)
+      @hi = [new_hi, new_hi]   # [bg, fg, row]: current, fading out
+      @cur_a = 1.0
+      @old_a = 0.0
+      apply
+    end
+    def new_hi
+      bg = Sprite.new(@vp)
+      bg.z = 7
+      fg = Sprite.new(@vp)
+      fg.z = 8
+      return [bg, fg, nil]
+    end
+    def sprites
+      return [@base, @hi[0][0], @hi[0][1], @hi[1][0], @hi[1][1]]
+    end
+    def width;  return @w;       end
+    def row_w;  return @w - 12;  end
+    def shown_rows; return [[@rows.size, @max_rows].min, 1].max; end
+    def height
+      return MENU_HEAD_H + 4 + shown_rows * (MENU_ROW_H + MENU_ROW_GAP) - MENU_ROW_GAP + 8
+    end
+    def ox; return @side == :right ? MENU_ARROW_W : 0; end
+    # top-left of row slot i inside the bitmap
+    def row_pos(i)
+      return [ox + 6, MENU_HEAD_H + 4 + i * (MENU_ROW_H + MENU_ROW_GAP)]
+    end
+    def enabled?(i)
+      r = @rows[i]
+      return (r != nil and r[2])
+    end
+    #------------------------------------------------------------------------
+    def set_rows(title, title_right, rows, align, max_rows)
+      @title = title
+      @title_right = title_right
+      @rows = rows
+      @align = align
+      @max_rows = max_rows
+      @index = [[@index, 0].max, [@rows.size - 1, 0].max].min
+      @top = 0
+    end
+    # Opens next to battler b (slides there from where the last panel stood)
+    def open_at(b)
+      @battler = b
+      pos = place(b)
+      @x, @y, @side, @ay = pos
+      if @@last_pos != nil and (@@last_pos[0] != @x or @@last_pos[1] != @y)
+        @slide = [@@last_pos[0], @@last_pos[1], MENU_SLIDE_FRAMES]
+      else
+        @slide = nil
+      end
+      @@last_pos = [@x, @y]
+      @t = 0
+      @cur_a = 1.0
+      @old_a = 0.0
+      redraw
+      apply
+    end
+    # [x, y, side, arrow y]: left of the character, centred on its body,
+    # moved down/up when it would cover a KP plate or the turn order panel
+    def place(b)
+      v = BattleUI.visible_rect(b)
+      w = @w + MENU_ARROW_W
+      h = height
+      side = :left
+      x = v[0] - MENU_GAP - @w
+      if x < MENU_MARGIN
+        side = :right
+        x = v[0] + v[2] + MENU_GAP
+      end
+      x = [[x, MENU_MARGIN].max, 640 - MENU_MARGIN - @w].min
+      cy = v[1] + v[3] / 2
+      want = cy - h / 2
+      avoid = [[BattleUI.turn_panel_rect, 40]]
+      BattleUI.fighters.each do |o|
+        avoid.push([BattleUI.plate_rect(o), o == b ? 1000 : 6])
+      end
+      best = nil
+      best_score = nil
+      y = MENU_MARGIN
+      while y <= 480 - MENU_MARGIN - h
+        r = [x - SWAY_AMPLITUDE, y, @w + SWAY_AMPLITUDE * 2, h]
+        sc = (y - want).abs * 2
+        sc += 20 if y < want
+        avoid.each { |a| sc += BattleUI.overlap(r, a[0]) * a[1] }
+        if best_score == nil or sc < best_score
+          best_score = sc
+          best = y
+        end
+        y += 1
+      end
+      y = best || [[want, MENU_MARGIN].max, 480 - MENU_MARGIN - h].min
+      ay = [[cy - y, 12].max, h - 12].min
+      return [x, y, side, ay]
+    end
+    #------------------------------------------------------------------------
+    def redraw
+      @base.bitmap.dispose if @base.bitmap != nil
+      h = height
+      b = Bitmap.new(@w + MENU_ARROW_W + 4, h + 4)
+      @base.bitmap = b
+      o = ox
+      BattleUI.book_panel(b, o, 0, @w, h)
+      # arrow pointing at the character
+      if @side == :left
+        tip = o + @w + MENU_ARROW_W - 1
+        BattleUI.triangle(b, :right, tip, @ay, MENU_ARROW_W + 1, MENU_ARROW_H / 2, EDGE)
+        BattleUI.triangle(b, :right, tip - 1, @ay, MENU_ARROW_W, MENU_ARROW_H / 2 - 1, GOLD)
+        BattleUI.triangle(b, :right, tip - 3, @ay, MENU_ARROW_W - 3, MENU_ARROW_H / 2 - 4, GREEN_BG)
+      else
+        tip = 0
+        BattleUI.triangle(b, :left, tip, @ay, MENU_ARROW_W + 1, MENU_ARROW_H / 2, EDGE)
+        BattleUI.triangle(b, :left, tip + 1, @ay, MENU_ARROW_W, MENU_ARROW_H / 2 - 1, GOLD)
+        BattleUI.triangle(b, :left, tip + 3, @ay, MENU_ARROW_W - 3, MENU_ARROW_H / 2 - 4, GREEN_BG)
+      end
+      # header
+      if @align == 1
+        BattleUI.draw_sc(b, o + 6, 5, @w - 12, MENU_HEAD_H - 2, @title, MENU_FONT, NAME_GOLD, 1)
+      else
+        rw = @title_right == "" ? 0 : BattleUI.body_width(b, @title_right, 11)
+        BattleUI.draw_body(b, o + @w - 10 - rw - 2, 6, rw + 2, MENU_HEAD_H - 4, @title_right, 11, SUB_TEXT, 2)
+        BattleUI.draw_sc(b, o + 10, 5, @w - 24 - rw, MENU_HEAD_H - 2, @title, MENU_FONT, NAME_GOLD)
+      end
+      # fields
+      for i in 0...shown_rows
+        r = @rows[@top + i]
+        p = row_pos(i)
+        BattleUI.green_field(b, p[0], p[1], row_w, MENU_ROW_H)
+        next if r == nil
+        c = CREAM.clone
+        c.alpha = 110 unless r[2]
+        if @align == 1
+          BattleUI.draw_sc(b, p[0] + 4, p[1], row_w - 8, MENU_ROW_H, r[0], MENU_FONT - 1, c, 1)
+        else
+          rw = r[1] == "" ? 0 : BattleUI.body_width(b, r[1], 11)
+          sc = SUB_TEXT.clone
+          sc.alpha = 110 unless r[2]
+          BattleUI.draw_body(b, p[0] + row_w - 6 - rw - 2, p[1], rw + 2, MENU_ROW_H, r[1], 11, sc, 2)
+          BattleUI.draw_sc(b, p[0] + 6, p[1], row_w - 16 - rw, MENU_ROW_H, r[0], MENU_FONT - 2, c)
+        end
+      end
+      # more rows above / below
+      cx = o + @w / 2
+      BattleUI.triangle(b, :up, cx, MENU_HEAD_H, 4, 3, GOLD) if @top > 0
+      if @top + shown_rows < @rows.size
+        BattleUI.triangle(b, :down, cx, h - 3, 4, 3, GOLD)
+      end
+      draw_hi(@hi[0], @index)
+      @hi[1][2] = nil
+      @old_a = 0.0
+    end
+    # highlight bitmaps for row index i (bg: cream field, fg: arrow + text)
+    def draw_hi(hi, i)
+      [hi[0], hi[1]].each do |sp|
+        sp.bitmap.dispose if sp.bitmap != nil
+        sp.bitmap = Bitmap.new(row_w, MENU_ROW_H)
+      end
+      hi[2] = i
+      r = @rows[i]
+      return if r == nil
+      BattleUI.cream_field(hi[0].bitmap, 0, 0, row_w, MENU_ROW_H)
+      b = hi[1].bitmap
+      BattleUI.triangle(b, :right, 11, MENU_ROW_H / 2, 6, 4, DARK_RED)
+      if @align == 1
+        BattleUI.draw_italic(b, 14, 0, row_w - 18, MENU_ROW_H, r[0], MENU_FONT, DARK_RED, 1)
+      else
+        rw = r[1] == "" ? 0 : BattleUI.body_width(b, r[1], 11)
+        BattleUI.draw_body(b, row_w - 6 - rw - 2, 0, rw + 2, MENU_ROW_H, r[1], 11, DARK_LABEL, 2)
+        BattleUI.draw_italic(b, 15, 0, row_w - 24 - rw, MENU_ROW_H, r[0], MENU_FONT - 1, DARK_RED)
+      end
+    end
+    #------------------------------------------------------------------------
+    def index=(i)
+      i = [[i, 0].max, [@rows.size - 1, 0].max].min
+      return if i == @index and @hi[0][2] == i
+      old = @index
+      @index = i
+      top = @top
+      @top = i if i < @top
+      @top = i - @max_rows + 1 if i >= @top + @max_rows
+      if top != @top or @base.bitmap == nil
+        redraw
+      else
+        @hi = [@hi[1], @hi[0]]          # the old highlight fades out
+        @old_a = @cur_a
+        @cur_a = 0.0
+        draw_hi(@hi[0], i)
+      end
+      apply
+    end
+    def active=(v);  @active = v;  end
+    def visible=(v)
+      @visible = v
+      apply
+    end
+    def dim=(v)
+      @dim = v
+      apply
+    end
+    def back_opacity=(v); end
+    def help_window=(w); end
+    #------------------------------------------------------------------------
+    def update
+      return if @base.disposed?
+      @g += 1
+      @t += 1 unless @dim
+      @cur_a = [@cur_a + 1.0 / FADE_FRAMES, 1.0].min
+      @old_a = [@old_a - 1.0 / FADE_FRAMES, 0.0].max
+      if @slide != nil
+        @slide[2] -= 1
+        @slide = nil if @slide[2] <= 0
+      end
+      apply
+    end
+    def sway
+      n = SWAY_SECONDS * Graphics.frame_rate
+      return (Math.sin(2 * Math::PI * @t / n) * SWAY_AMPLITUDE).round
+    end
+    # current position (with the slide; the sway comes on top)
+    def pos
+      return [@x, @y] if @slide == nil
+      k = 1.0 - @slide[2].to_f / MENU_SLIDE_FRAMES
+      k = 1 - (1 - k) * (1 - k)
+      return [(@slide[0] + (@x - @slide[0]) * k).round, (@slide[1] + (@y - @slide[1]) * k).round]
+    end
+    def apply
+      return if @base.disposed?
+      p = pos
+      bx = p[0] - ox + sway
+      by = p[1]
+      f = @dim ? DIM_OPACITY / 255.0 : 1.0
+      @base.x = bx
+      @base.y = by
+      @base.visible = @visible
+      @base.opacity = (255 * f).round
+      gc = BattleUI.glow_color(@g)
+      [[@hi[0], @cur_a], [@hi[1], @old_a]].each do |x|
+        hi = x[0]
+        i = hi[2]
+        show = (@visible and i != nil and i >= @top and i < @top + @max_rows and x[1] > 0)
+        rp = row_pos(show ? i - @top : 0)
+        a = x[1] * f * (enabled?(i.to_i) ? 1.0 : 0.6)
+        hi[0].x = hi[1].x = bx + rp[0]
+        hi[0].y = hi[1].y = by + rp[1]
+        hi[0].visible = hi[1].visible = show
+        hi[0].opacity = hi[1].opacity = (255 * a).round
+        hi[0].color = gc
+      end
+    end
+    def disposed?; return @base.disposed?; end
+    def dispose
+      return if @base.disposed?
+      sprites.each do |sp|
+        sp.bitmap.dispose if sp.bitmap != nil
+        sp.dispose
+      end
+    end
+  end
+
+  #==========================================================================
+  # ** BattleUI::CommandPanel - Angreifen / Skill / Item / Checken next to
+  #     the active character. Stands in for @actor_command_window.
+  #==========================================================================
+  class CommandPanel < SidePanel
+    def initialize(viewport)
+      super(viewport, MENU_W)
       @actor = nil
     end
     def setup(actor)
       @actor = actor
-      refresh
+      @index = 0
+      rows = (0...COMMANDS.size).collect { |i| [COMMANDS[i], "", command_ok?(i)] }
+      set_rows(actor.name, "", rows, 1, COMMANDS.size)
+      open_at(actor)
     end
-    def active=(v);   @active = v;                   end
-    def index=(i);    @index = i; refresh;            end
-    def dispose
-      return if disposed?
-      self.bitmap.dispose
-      super
+    # Skill / Item only when something can be used
+    def command_ok?(i)
+      a = @actor
+      return true if a == nil
+      case i
+      when 1
+        return a.skills.find { |id| a.skill_can_use?(id) } != nil
+      when 2
+        for id in 1...$data_items.size
+          next if $data_items[id] == nil
+          return true if $game_party.item_number(id) > 0 and $game_party.item_can_use?(id)
+        end
+        return false
+      end
+      return true
     end
     def update
       super
-      return unless @active and self.visible
-      i = @index
-      i ^= 1 if Input.repeat?(Input::LEFT) or Input.repeat?(Input::RIGHT)
-      i ^= 2 if Input.repeat?(Input::UP) or Input.repeat?(Input::DOWN)
-      if i != @index
-        $game_system.se_play($data_system.cursor_se)
-        self.index = i
+      return unless @active and @visible and !@dim
+      d = 0
+      d = 1 if Input.repeat?(Input::DOWN)
+      d = -1 if Input.repeat?(Input::UP)
+      return if d == 0
+      $game_system.se_play($data_system.cursor_se)
+      self.index = (@index + d) % @rows.size
+    end
+  end
+
+  #==========================================================================
+  # ** BattleUI::ListPanel - Skill / Item list in the place of the command
+  #     menu (stands in for Window_Skill / Window_Item: skill, item, update)
+  #==========================================================================
+  class ListPanel < SidePanel
+    attr_reader :data
+    def initialize(hud, kind, actor)
+      @hud = hud
+      @kind = kind
+      @actor = actor
+      super(hud.viewport, LIST_W)
+      @data = []
+      if kind == :skill
+        actor.skills.each { |id| @data.push($data_skills[id]) if $data_skills[id] != nil }
+        rows = @data.collect { |sk| [sk.name, sk.sp_cost.to_s, actor.skill_can_use?(sk.id)] }
+        rows = [[TEXT_NO_SKILLS, "", false]] if rows.empty?
+        set_rows(TEXT_SKILL, TEXT_SP + " " + actor.sp.to_s + "/" + actor.maxsp.to_s, rows, 0, LIST_ROWS)
+      else
+        for id in 1...$data_items.size
+          next if $data_items[id] == nil or $game_party.item_number(id) <= 0
+          @data.push($data_items[id])
+        end
+        rows = @data.collect { |it| [it.name, "x" + $game_party.item_number(it.id).to_s, $game_party.item_can_use?(it.id)] }
+        rows = [[TEXT_NO_ITEMS, "", false]] if rows.empty?
+        set_rows(TEXT_ITEM, "", rows, 0, LIST_ROWS)
+      end
+      SidePanel.forget_position
+      open_at(actor)
+      @active = true
+      self.visible = true
+      @hud.list = self
+      show_help
+    end
+    def skill; return @kind == :skill ? @data[@index] : nil; end
+    def item;  return @kind == :item ? @data[@index] : nil;  end
+    def show_help
+      return if @hud == nil
+      o = @data[@index]
+      @hud.show_help(o == nil ? "" : o.description.to_s)
+    end
+    def index=(i)
+      old = @index
+      super(i)
+      show_help if @hud != nil and @index != old
+    end
+    def dim=(v)
+      super(v)
+      show_help if !v
+    end
+    def update
+      super
+      return unless @active and @visible and !@dim
+      d = 0
+      d = 1 if Input.repeat?(Input::DOWN)
+      d = -1 if Input.repeat?(Input::UP)
+      return if d == 0 or @rows.size < 2
+      $game_system.se_play($data_system.cursor_se)
+      self.index = (@index + d) % @rows.size
+    end
+    def dispose
+      if @hud != nil
+        @hud.hide_help
+        @hud.list = nil if @hud.list == self
+      end
+      super
+      SidePanel.forget_position
+    end
+  end
+
+  # Rectangle of the turn order panel (for placing other windows)
+  def self.turn_panel_rect
+    n = [[turn_order.size, TURN_MAX].min, 1].max
+    return [TURN_PANEL_X, TURN_PANEL_Y, TURN_PANEL_W + 4, TURN_HEAD_H + n * TURN_ROW_H + 12]
+  end
+
+  #==========================================================================
+  # ** BattleUI::TurnPanel - "Zugreihenfolge" (top right)
+  #     current: whose turn it is; targets: under the target cursor
+  #==========================================================================
+  class TurnPanel
+    attr_reader :rows
+    def initialize(viewport)
+      @vp = viewport
+      @base = Sprite.new(@vp)
+      @base.x = TURN_PANEL_X
+      @base.y = TURN_PANEL_Y
+      @base.z = 15
+      @rows = []
+      @hi = {}            # battler => [bg, fg, alpha]
+      @key = nil
+      @g = 0
+      @visible = true
+    end
+    def sprites
+      list = [@base]
+      @hi.each_value { |h| list.push(h[0]); list.push(h[1]) }
+      return list
+    end
+    def highlighted
+      return @rows.select { |b| @hi[b] != nil and @hi[b][2] > 0.5 }
+    end
+    def visible=(v); @visible = v; end
+    def row_y(i); return TURN_PANEL_Y + TURN_HEAD_H + 4 + i * TURN_ROW_H; end
+    def update(current, targets)
+      @g += 1
+      list = BattleUI.turn_order[0, TURN_MAX]
+      key = list.collect { |b| [b.object_id, b.name, b.battler_name] }
+      if key != @key
+        @key = key
+        @rows = list
+        redraw
+      end
+      @base.visible = @visible
+      gc = BattleUI.glow_color(@g)
+      @hi.keys.each do |b|
+        next if @rows.include?(b)
+        @hi[b][0].bitmap.dispose; @hi[b][0].dispose
+        @hi[b][1].bitmap.dispose; @hi[b][1].dispose
+        @hi.delete(b)
+      end
+      @rows.each_with_index do |b, i|
+        want = (b == current or targets.include?(b)) ? 1.0 : 0.0
+        h = @hi[b]
+        next if h == nil and want == 0
+        h = (@hi[b] = new_hi(b)) if h == nil
+        a = h[2]
+        a = want > a ? [a + 1.0 / FADE_FRAMES, want].min : [a - 1.0 / FADE_FRAMES, want].max
+        h[2] = a
+        h[0].x = h[1].x = TURN_PANEL_X + 5
+        h[0].y = h[1].y = row_y(i)
+        h[0].opacity = h[1].opacity = (255 * a).round
+        h[0].visible = h[1].visible = (@visible and a > 0)
+        h[0].color = gc
       end
     end
-    def refresh
-      b = self.bitmap
-      b.clear
-      w = COMMAND_W
-      h = COMMAND_H
-      BattleUI.book_panel(b, 0, 0, w, h)
-      name = @actor != nil ? @actor.name : ""
-      tw = BattleUI.body_width(b, TURN_TEXT, 14)
-      BattleUI.draw_body(b, w - 14 - tw - 2, 7, tw + 2, 24, TURN_TEXT, 14, SUB_TEXT, 2)
-      BattleUI.draw_sc(b, 14, 7, w - 34 - tw, 24, name, 17, NAME_GOLD)
-      bw = (w - 24 - 4) / 2
-      bh = 30
-      for i in 0...4
-        bx = 12 + (i % 2) * (bw + 4)
-        by = 36 + (i / 2) * (bh + 4)
-        if i == @index
-          BattleUI.fill_round(b, bx, by, bw, bh, GOLD)
-          b.fill_rect(bx + 2, by + 2, bw - 4, bh - 4, PARCHMENT)
-          BattleUI.triangle(b, :right, bx + 13, by + bh / 2, 7, 4, DARK_RED)
-          BattleUI.draw_sc(b, bx + 16, by + 1, bw - 20, bh - 2, COMMANDS[i], 16, DARK_RED, 1)
-        else
-          BattleUI.fill_round(b, bx, by, bw, bh, GREEN_LINE)
-          b.fill_rect(bx + 1, by + 1, bw - 2, bh - 2, BUTTON)
-          BattleUI.draw_sc(b, bx + 4, by + 1, bw - 8, bh - 2, COMMANDS[i], 16, CREAM, 1)
-        end
+    def side_color(b)
+      return b.is_a?(Game_Enemy) ? RED_BAR : GREEN_BAR
+    end
+    def draw_entry(bmp, b, x, y, hi)
+      bmp.fill_rect(x + 1, y + 1, 2, TURN_ROW_H - 3, side_color(b))
+      BattleUI.frame(bmp, x + 5, y, PORTRAIT + 2, PORTRAIT + 2, GOLD)
+      bmp.blt(x + 6, y + 1, BattleUI.portrait(b), Rect.new(0, 0, PORTRAIT, PORTRAIT))
+      tx = x + 9 + PORTRAIT
+      tw = TURN_PANEL_W - 12 - (tx - x)
+      if hi
+        BattleUI.draw_italic(bmp, tx, y - 2, tw, TURN_ROW_H + 2, b.name, 11, DARK_RED)
+      else
+        BattleUI.draw_body(bmp, tx, y - 2, tw, TURN_ROW_H + 2, b.name, 11, CREAM)
       end
+    end
+    def redraw
+      @base.bitmap.dispose if @base.bitmap != nil
+      n = [@rows.size, 1].max
+      h = TURN_HEAD_H + n * TURN_ROW_H + 8
+      b = Bitmap.new(TURN_PANEL_W + 4, h + 4)
+      @base.bitmap = b
+      BattleUI.book_panel(b, 0, 0, TURN_PANEL_W, h)
+      BattleUI.draw_sc(b, 8, 4, TURN_PANEL_W - 16, TURN_HEAD_H - 2, TURN_TITLE, 11, NAME_GOLD)
+      @rows.each_with_index do |bt, i|
+        draw_entry(b, bt, 5, row_y(i) - TURN_PANEL_Y, false)
+      end
+      @hi.each { |bt, h| draw_hi(h, bt) }
+    end
+    def new_hi(b)
+      bg = Sprite.new(@vp)
+      bg.z = 16
+      fg = Sprite.new(@vp)
+      fg.z = 17
+      h = [bg, fg, 0.0]
+      draw_hi(h, b)
+      return h
+    end
+    def draw_hi(h, b)
+      w = TURN_PANEL_W - 10
+      [h[0], h[1]].each do |sp|
+        sp.bitmap.dispose if sp.bitmap != nil
+        sp.bitmap = Bitmap.new(w, TURN_ROW_H)
+      end
+      BattleUI.cream_field(h[0].bitmap, 0, 0, w, TURN_ROW_H - 1)
+      draw_entry(h[1].bitmap, b, 0, 0, true)
+    end
+    def dispose
+      sprites.each do |sp|
+        sp.bitmap.dispose if sp.bitmap != nil
+        sp.dispose
+      end
+      @hi = {}
     end
   end
 
@@ -900,7 +1500,8 @@ module BattleUI
   #     Owned by Spriteset_Battle (updated and disposed with it).
   #==========================================================================
   class Hud
-    attr_reader   :command, :targets, :info_sprites, :active_battler
+    attr_reader   :command, :targets, :info_sprites, :active_battler, :turn
+    attr_accessor :list
     def initialize(spriteset)
       @ss = spriteset
       @vp1 = spriteset.viewport1
@@ -915,6 +1516,10 @@ module BattleUI
       @pointer.z = 3000
       @pointer.visible = false
       @command = CommandPanel.new(@vp)
+      SidePanel.forget_position
+      @turn = TurnPanel.new(@vp)
+      @list = nil
+      @help = false
       @bar = Sprite.new(@vp)
       @bar.visible = false
       @brackets = []
@@ -922,9 +1527,12 @@ module BattleUI
       @seals = []
       @targets = []
       @placeholder = nil
+      @ph_button = nil
       @active_battler = nil
       @t = 0
     end
+
+    def viewport; return @vp; end
 
     def active_battler=(b)
       @active_battler = b
@@ -944,6 +1552,7 @@ module BattleUI
       @ring.dispose
       @pointer.dispose
       @command.dispose
+      @turn.dispose
       @bar.bitmap.dispose if @bar.bitmap != nil
       @bar.dispose
       @vp.dispose
@@ -963,6 +1572,50 @@ module BattleUI
       list.each { |b| update_plate(b) }
       update_active
       update_brackets
+      sc = $scene
+      cur = sc.respond_to?(:bui_active) ? sc.bui_active : @active_battler
+      @turn.visible = !(sc.respond_to?(:bui_phase) and sc.bui_phase == 5)
+      @turn.update(cur, @targets)
+      if @ph_button != nil
+        @ph_button[0].color = BattleUI.glow_color(@t)
+      end
+    end
+
+    # A panel next to the active character is open (its arrow replaces the
+    # small gold pointer)
+    def panel_open?
+      return true if @command.visible
+      return (@list != nil and !@list.disposed? and @list.visible)
+    end
+
+    #--- Skill / item description in the top bar -------------------------------
+    def show_help(text)
+      return unless @targets.empty?
+      if @bar.bitmap != nil
+        @bar.bitmap.dispose
+        @bar.bitmap = nil
+      end
+      if text == ""
+        @bar.visible = false
+        @help = false
+        return
+      end
+      @bar.bitmap = BattleUI.bar_bitmap(text, 15)
+      @bar.x = 320 - (@bar.bitmap.width - 4) / 2
+      @bar.x = [@bar.x, TURN_PANEL_X - 8 - @bar.bitmap.width].min
+      @bar.y = BAR_Y
+      @bar.visible = true
+      @help = true
+    end
+    def hide_help
+      return unless @help
+      @help = false
+      return unless @targets.empty?
+      if @bar.bitmap != nil
+        @bar.bitmap.dispose
+        @bar.bitmap = nil
+      end
+      @bar.visible = false
     end
 
     # Target brackets: the corners move out and back (box grows and shrinks)
@@ -1018,7 +1671,7 @@ module BattleUI
       @ring.x = v[0] + v[2] / 2 - @ring.bitmap.width / 2
       @ring.y = v[1] + v[3] - @ring.bitmap.height / 2 - 3
       @ring.z = BattleUI.depth(b) - 1
-      @pointer.visible = true
+      @pointer.visible = !panel_open?
       @pointer.x = v[0] - @pointer.bitmap.width - 4 + (Math.sin(@t / 6.0) * 3).round
       @pointer.y = v[1] + v[3] / 2 - @pointer.bitmap.height / 2
     end
@@ -1028,6 +1681,7 @@ module BattleUI
     def show_targets(list, title, kind, user, obj, all)
       clear_targets
       @targets = list
+      @help = false
       @bar.bitmap = BattleUI.bar_bitmap(title)
       @bar.x = 320 - (@bar.bitmap.width - 4) / 2
       @bar.y = BAR_Y
@@ -1145,6 +1799,11 @@ module BattleUI
       if @bar.visible and @bar.bitmap != nil
         avoid.push([[@bar.x, @bar.y, @bar.bitmap.width, @bar.bitmap.height], 10])
       end
+      avoid.push([BattleUI.turn_panel_rect, 10])
+      [@command, @list].each do |pn|
+        next if pn == nil or pn.disposed? or !pn.visible
+        avoid.push([[pn.x - SWAY_AMPLITUDE, pn.y, pn.width + SWAY_AMPLITUDE * 2, pn.height], 12])
+      end
       placed.each { |r| avoid.push([[r[0] - 4, r[1] - 4, r[2] + 8, r[3] + 8], 30]) }
       best = nil
       best_score = nil
@@ -1181,22 +1840,43 @@ module BattleUI
     def open_placeholder
       close_placeholder
       w = 300
-      h = 96
+      h = 124
       s = Sprite.new(@vp)
       s.bitmap = Bitmap.new(w + 4, h + 4)
       BattleUI.book_panel(s.bitmap, 0, 0, w, h)
-      BattleUI.draw_sc(s.bitmap, 0, 14, w, 26, CHECK_TITLE, 19, NAME_GOLD, 1)
-      s.bitmap.fill_rect(30, 44, w - 60, 1, GOLD)
-      BattleUI.draw_body(s.bitmap, 0, 52, w, 24, CHECK_TEXT, 15, CREAM, 1)
+      BattleUI.draw_sc(s.bitmap, 0, 12, w, 26, CHECK_TITLE, 19, NAME_GOLD, 1)
+      s.bitmap.fill_rect(30, 42, w - 60, 1, GOLD)
+      BattleUI.diamond(s.bitmap, w / 2, 42, 3, GOLD)
+      BattleUI.draw_body(s.bitmap, 0, 50, w, 24, CHECK_TEXT, 15, CREAM, 1)
       s.x = 320 - w / 2
       s.y = 240 - h / 2
       s.z = 50
       @placeholder = s
+      # "Zurück" field: cream, red arrow, glow
+      bw = 110
+      bh = MENU_ROW_H + 2
+      bg = Sprite.new(@vp)
+      bg.bitmap = Bitmap.new(bw, bh)
+      BattleUI.cream_field(bg.bitmap, 0, 0, bw, bh)
+      fg = Sprite.new(@vp)
+      fg.bitmap = Bitmap.new(bw, bh)
+      BattleUI.triangle(fg.bitmap, :right, 13, bh / 2, 6, 4, DARK_RED)
+      BattleUI.draw_italic(fg.bitmap, 16, 0, bw - 22, bh, CHECK_OK, MENU_FONT, DARK_RED, 1)
+      [bg, fg].each_with_index do |sp, i|
+        sp.x = s.x + w / 2 - bw / 2
+        sp.y = s.y + h - bh - 14
+        sp.z = 51 + i
+      end
+      @ph_button = [bg, fg]
     end
     def placeholder?
       return @placeholder != nil
     end
     def close_placeholder
+      if @ph_button != nil
+        @ph_button.each { |sp| sp.bitmap.dispose; sp.dispose }
+        @ph_button = nil
+      end
       return if @placeholder == nil
       @placeholder.bitmap.dispose
       @placeholder.dispose
@@ -1581,6 +2261,9 @@ class Scene_Battle
   def bui_fighters
     return $game_party.actors + $game_troop.enemies
   end
+  # for the turn order panel: whose turn it is, battle phase
+  def bui_active; return @active_battler; end
+  def bui_phase;  return @phase;          end
   alias battle_ui_step2 update_phase4_step2
   def update_phase4_step2
     before = {}
@@ -1689,6 +2372,7 @@ class Scene_Battle
     @actor_command_window.index = 0
     @actor_command_window.active = true
     @actor_command_window.visible = true
+    @hud.update_active
   end
 
   # Command chosen: the character acts right away
@@ -1729,6 +2413,10 @@ class Scene_Battle
 
   def update_phase3_basic_command
     return unless Input.trigger?(Input::C)
+    unless @actor_command_window.enabled?(@actor_command_window.index)
+      $game_system.se_play($data_system.buzzer_se)
+      return
+    end
     $game_system.se_play($data_system.decision_se)
     case @actor_command_window.index
     when 0  # Angreifen
@@ -1765,7 +2453,6 @@ class Scene_Battle
       end
       $game_system.se_play($data_system.decision_se)
       @active_battler.current_action.skill_id = @skill.id
-      @skill_window.visible = false
       bui_choose_target(@skill.scope, :skill)
     end
   end
@@ -1786,7 +2473,6 @@ class Scene_Battle
       end
       $game_system.se_play($data_system.decision_se)
       @active_battler.current_action.item_id = @item.id
-      @item_window.visible = false
       bui_choose_target(@item.scope, :item)
     end
   end
@@ -1813,36 +2499,85 @@ class Scene_Battle
     return [:attack, nil]
   end
 
+  # While a target is chosen the open panel stays, dimmed and still
+  def bui_dim(v)
+    @actor_command_window.dim = v
+    @skill_window.dim = v if @skill_window != nil
+    @item_window.dim = v if @item_window != nil
+  end
+
   def start_enemy_select
     k = bui_action
-    @enemy_arrow = BattleUI::Targeter.new(@hud, :enemy, false, @active_battler, k[0], k[1])
     @actor_command_window.active = false
-    @actor_command_window.visible = false
+    bui_dim(true)
+    @enemy_arrow = BattleUI::Targeter.new(@hud, :enemy, false, @active_battler, k[0], k[1])
   end
 
   def start_actor_select
     k = bui_action
+    @actor_command_window.active = false
+    bui_dim(true)
     @actor_arrow = BattleUI::Targeter.new(@hud, :actor, false, @active_battler, k[0], k[1])
     @actor_arrow.index = @actor_index
+  end
+
+  def end_enemy_select
+    @enemy_arrow.dispose
+    @enemy_arrow = nil
+    bui_dim(false)
+    if @actor_command_window.index == 0
+      @actor_command_window.active = true
+      @actor_command_window.visible = true
+    end
+  end
+  #--------------------------------------------------------------------------
+  # * Skill / Item lists next to the character (in place of the menu)
+  #--------------------------------------------------------------------------
+  def start_skill_select
+    @skill_window = BattleUI::ListPanel.new(@hud, :skill, @active_battler)
     @actor_command_window.active = false
     @actor_command_window.visible = false
+  end
+  def end_skill_select
+    @skill_window.dispose
+    @skill_window = nil
+    bui_back_to_commands
+  end
+  def start_item_select
+    @item_window = BattleUI::ListPanel.new(@hud, :item, @active_battler)
+    @actor_command_window.active = false
+    @actor_command_window.visible = false
+  end
+  def end_item_select
+    @item_window.dispose
+    @item_window = nil
+    bui_back_to_commands
+  end
+  def bui_back_to_commands
+    BattleUI::SidePanel.forget_position
+    @actor_command_window.setup(@active_battler) if @active_battler.is_a?(Game_Actor)
+    @actor_command_window.index = (@active_battler.current_action.kind == 2 ? 2 : 1)
+    @actor_command_window.dim = false
+    @actor_command_window.active = true
+    @actor_command_window.visible = true
   end
 
   def bui_start_area(side)
     k = bui_action
+    @actor_command_window.active = false
+    bui_dim(true)
     t = BattleUI::Targeter.new(@hud, side, true, @active_battler, k[0], k[1])
     if side == :enemy
       @enemy_arrow = t
     else
       @actor_arrow = t
     end
-    @actor_command_window.active = false
-    @actor_command_window.visible = false
   end
 
   def end_actor_select
     @actor_arrow.dispose
     @actor_arrow = nil
+    bui_dim(false)
     if @actor_command_window.index == 0
       @actor_command_window.active = true
       @actor_command_window.visible = true

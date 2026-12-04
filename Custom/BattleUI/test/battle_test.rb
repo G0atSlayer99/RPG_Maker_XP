@@ -134,8 +134,11 @@ def shot(s, file)
   hud = ss.hud
   low = [iv(ss, :@battleback_sprite)] + iv(ss, :@enemy_sprites) + iv(ss, :@actor_sprites) +
         iv(hud, :@plates).values + [iv(hud, :@ring), iv(hud, :@pointer)]
-  high = [iv(hud, :@command), iv(hud, :@bar)] + iv(hud, :@brackets).collect { |x| x[1] }.flatten +
-         iv(hud, :@info_sprites) + iv(hud, :@seals) + [iv(hud, :@placeholder)]
+  panels = [iv(hud, :@command), iv(s, :@skill_window), iv(s, :@item_window)].compact.select { |p| p.respond_to?(:sprites) and !p.disposed? }
+  high = [iv(hud, :@bar)] + panels.collect { |p| p.sprites }.flatten + hud.turn.sprites +
+         iv(hud, :@brackets).collect { |x| x[1] }.flatten +
+         iv(hud, :@info_sprites) + iv(hud, :@seals) + [iv(hud, :@placeholder)] + (iv(hud, :@ph_button) || [])
+  high = high.compact.select { |x| !x.disposed? and x.visible and x.bitmap != nil }
   canvas = Bitmap.new(640, 480)
   canvas.fill_rect(canvas.rect, Color.new(0, 0, 0))
   low.compact.sort_by { |x| x.z }.each { |x| draw_sprite(canvas, x) }
@@ -269,8 +272,25 @@ begin
   check("faster enemies act before the first party member, then it chooses", $events == before + ["input " + first_actor.name])
   hud = s.instance_variable_get(:@spriteset).hud
   cw = iv(s, :@actor_command_window)
-  check("command window is the new panel at the top right", cw.is_a?(BattleUI::CommandPanel) && cw.x == 640 - 10 - 220 && cw.y == 10)
-  check("active character: ring + pointer", iv(hud, :@ring).visible && iv(hud, :@pointer).visible && hud.active_battler == first_actor)
+  va = BattleUI.visible_rect(first_actor)
+  mr = [cw.x - BattleUI::SWAY_AMPLITUDE, cw.y, BattleUI::MENU_W + BattleUI::SWAY_AMPLITUDE * 2, cw.height]
+  check("command menu left of the active character (menu #{[cw.x, cw.y, cw.height].inspect}, body #{va.inspect}), on screen",
+        cw.is_a?(BattleUI::CommandPanel) && cw.side == :left && cw.x + BattleUI::MENU_W + BattleUI::MENU_GAP <= va[0] && inside?(mr))
+  check("menu does not cover the active character's plate", BattleUI.overlap(mr, BattleUI.plate_rect(first_actor)) == 0)
+  check("menu does not cover the turn order panel", BattleUI.overlap(mr, BattleUI.turn_panel_rect) == 0)
+  check("active character: ring, the small pointer hides while the menu is open", iv(hud, :@ring).visible && !iv(hud, :@pointer).visible && hud.active_battler == first_actor)
+  tp = hud.turn
+  check("turn order panel: #{tp.rows.collect { |b| b.name }.inspect} = Spd order", tp.rows == want.select { |b| !b.dead? }[0, BattleUI::TURN_MAX])
+  12.times { frame(s) }
+  check("turn order: the one whose turn it is is highlighted (#{tp.highlighted.collect { |b| b.name }.inspect})", tp.highlighted == [first_actor])
+  base = cw.sprites[0]
+  xs = []
+  n = (BattleUI::SWAY_SECONDS * Graphics.frame_rate).round
+  n.times { frame(s); xs.push(base.x) }
+  check("menu sways #{xs.max - xs.min} px (+-#{BattleUI::SWAY_AMPLITUDE}) in #{n} frames (#{BattleUI::SWAY_SECONDS} s)", xs.max - xs.min >= BattleUI::SWAY_AMPLITUDE * 2 - 1 && xs.max - xs.min <= BattleUI::SWAY_AMPLITUDE * 2)
+  gl = []
+  60.times { frame(s); gl.push(cw.sprites[1].color.alpha) }
+  check("highlighted field glows (gold blend #{gl.min.round}..#{gl.max.round})", gl.max > 40 && gl.min < 10)
   check("ring behind its battler", iv(hud, :@ring).z < s.instance_variable_get(:@spriteset).battler_sprite(first_actor).z)
   sp = s.instance_variable_get(:@spriteset)
   e0 = $game_troop.enemies[0]
@@ -306,12 +326,20 @@ begin
   check("battleback fills the screen", iv(sp, :@battleback_sprite).bitmap.width * iv(sp, :@battleback_sprite).zoom_x >= 640 && iv(sp, :@battleback_sprite).bitmap.height * iv(sp, :@battleback_sprite).zoom_y >= 480)
   shot(s, "out_01_command.rgb")
 
-  #=== 2 command grid ==========================================================
-  key(s, Input::RIGHT); i1 = cw.index
-  key(s, Input::DOWN);  i2 = cw.index
-  key(s, Input::LEFT);  i3 = cw.index
-  key(s, Input::UP);    i4 = cw.index
-  check("2x2 grid: right 1, down 3, left 2, up 0 (#{[i1, i2, i3, i4].inspect})", [i1, i2, i3, i4] == [1, 3, 2, 0])
+  #=== 2 command list ==========================================================
+  key(s, Input::DOWN); i1 = cw.index
+  hi = iv(cw, :@hi)
+  fade = [hi[0][0].opacity, hi[1][0].opacity]
+  key(s, Input::DOWN); i2 = cw.index
+  key(s, Input::UP);   i3 = cw.index
+  key(s, Input::UP);   i4 = cw.index
+  key(s, Input::UP);   i5 = cw.index
+  key(s, Input::DOWN); i6 = cw.index
+  check("vertical list: down 1, down 2, up 1, up 0, up wraps to 3, down 0 (#{[i1, i2, i3, i4, i5, i6].inspect})", [i1, i2, i3, i4, i5, i6] == [1, 2, 1, 0, 3, 0])
+  check("colour change fades: 2 frames after moving, new field #{fade[0]}, old field #{fade[1]} (both between 0 and 255)", fade[0] > 0 && fade[0] < 255 && fade[1] > 0 && fade[1] < 255)
+  8.times { frame(s) }
+  hi = iv(cw, :@hi)
+  check("after #{BattleUI::FADE_FRAMES} frames: only the cursor field is highlighted", hi[0][0].opacity == 255 && !hi[1][0].visible)
   key(s, Input::B)
   check("cancel in the command window does nothing", cw.visible && cw.active && iv(s, :@phase) == 3)
 
@@ -320,12 +348,16 @@ begin
   key(s, Input::C)
   tg = iv(s, :@enemy_arrow)
   living = $game_troop.enemies.select { |e| e.exist? }
-  check("Angreifen -> first living enemy targeted", tg.is_a?(BattleUI::Targeter) && hud.targets == [living[0]] && !cw.visible)
+  check("Angreifen -> first living enemy targeted", tg.is_a?(BattleUI::Targeter) && hud.targets == [living[0]])
+  x0 = cw.sprites[0].x
+  10.times { frame(s) }
+  check("menu stays, dimmed (#{cw.sprites[0].opacity}) and still while the target is chosen", cw.visible && cw.dim && cw.sprites[0].opacity == BattleUI::DIM_OPACITY && cw.sprites[0].x == x0)
+  check("turn order: the target lights up too (#{tp.highlighted.collect { |b| b.name }.inspect})", tp.highlighted.include?(living[0]) && tp.highlighted.include?(actor))
   check("top bar '#{tg.title}'", tg.title == "Angreifen · Ziel wählen" && iv(hud, :@bar).visible)
   key(s, Input::DOWN)
   check("Down -> next enemy (#{tg.index})", hud.targets == [living[1]])
   key(s, Input::B)
-  check("Cancel -> back to the command window", iv(s, :@enemy_arrow) == nil && cw.visible && cw.active && hud.targets.empty?)
+  check("Cancel -> back to the command window", iv(s, :@enemy_arrow) == nil && cw.visible && cw.active && !cw.dim && hud.targets.empty?)
   key(s, Input::C)
   key(s, Input::DOWN)
   tg = iv(s, :@enemy_arrow)
@@ -353,9 +385,13 @@ begin
   ok = run_until(s) { iv(s, :@phase) == 3 and cw.visible or $game_temp.battle_turn > 1 }
   actor = hud.active_battler
   check("next party member gets the command window (#{actor ? actor.name : '-'})", ok && actor != nil)
-  key(s, Input::RIGHT)
+  key(s, Input::DOWN)
   key(s, Input::C)
-  check("Skill -> skill list", iv(s, :@skill_window) != nil)
+  sw = iv(s, :@skill_window)
+  check("Skill -> skill list next to the character, menu hidden (#{sw ? sw.data.collect { |x| x.name }.inspect : '-'})", sw.is_a?(BattleUI::ListPanel) && sw.visible && !cw.visible && sw.x + BattleUI::LIST_W <= BattleUI.visible_rect(actor)[0])
+  desc = sw.skill ? sw.skill.description.to_s : ""
+  check("its description in the top bar ('#{desc}')", sw.skill != nil && iv(hud, :@bar).visible == (desc != ""))
+  shot(s, "out_02b_skills.rgb")
   key(s, Input::C)
   tg = iv(s, :@enemy_arrow)
   living = $game_troop.enemies.select { |e| e.exist? }
@@ -365,8 +401,10 @@ begin
   rows = living.collect { |e| [BattleUI::COLUMN_X, BattleUI::COLUMN_Y[e.bui_slot]] }
   check("one window per enemy in the middle column, row = slot (#{r.collect { |x| [x[0], x[1]] }.inspect})", r.collect { |x| [x[0], x[1]] } == rows)
   check("column windows are on screen", r.all? { |x| inside?(x) })
-  cover = r.select { |x| ($game_party.actors + living).find { |a| BattleUI.overlap(x, BattleUI.visible_rect(a)) > 0 } }
-  check("column windows do not cover any fighter", cover.empty?)
+  hits = []
+  r.each { |x| ($game_party.actors + living).each { |a| hits.push([a.name, BattleUI.visible_rect(a)]) if BattleUI.overlap(x, BattleUI.visible_rect(a)) > 0 } }
+  check("column windows do not cover any fighter #{hits.uniq.inspect}", hits.empty?)
+  puts "bodies: " + ($game_party.actors + living).collect { |a| [a.name, BattleUI.visible_rect(a)] }.inspect
   check("I/II/III seals next to the enemy plates (#{iv(hud, :@seals).size})", iv(hud, :@seals).size == living.size)
   check("gold brackets on every enemy", iv(hud, :@brackets).size == living.size)
   key(s, Input::DOWN)
@@ -391,15 +429,13 @@ begin
   #=== 5 Checken / next rounds =================================================
   ok = run_until(s) { (iv(s, :@phase) == 3 and cw.visible) or $game_temp.gameover }
   if ok and iv(s, :@phase) == 3
-    key(s, Input::RIGHT)
-    key(s, Input::DOWN)
+    key(s, Input::UP)
     key(s, Input::C)
     check("Checken opens the placeholder", hud.placeholder? && !cw.active)
     shot(s, "out_04_check.rgb")
     key(s, Input::B)
     check("Cancel closes it", !hud.placeholder? && cw.active && cw.visible)
-    key(s, Input::UP)
-    key(s, Input::LEFT)
+    key(s, Input::DOWN)
     key(s, Input::C)
     key(s, Input::C)
   end
